@@ -11,6 +11,8 @@ An operator for socket.io in nodejs and browser.
 ## 定位
 以socket.io提供前後端函數執行、廣播與交付之通訊器
 
+本套件為**socket.io轉接層**:只負責傳輸(HTTP/Hapi、socket.io、重連、封包守門、握手時之`verifyConn`呼叫與停止時之拆除).協定與會期核心(封套、分片與組裝、握手協商、請求與回覆、推送、取消、逾時、資源上限、違規處置、監聽者隔離、診斷遮罩)由共用套件[`w-convercr`](https://github.com/yuda-lyu/w-convercr)負責,本套件不含第二份實作;換用其他傳輸(如`w-converws`)者共用同一個核心.核心之函數(`encodeEnvelope`、`createAssembler`、`sendChunks`、`ERR_CODES`等)請改由`w-convercr/src/WConvercr.mjs`匯入(見〈Upgrade Notes〉).
+
 ## 何時用 / 不適用
 - 適用:瀏覽器或Node.js前端呼叫Node.js伺服端函數(`execute`),並接收伺服端之推送(`pushAll`、`pushTo`)
 - 適用:網路環境可能擋WebSocket,需要socket.io之長輪詢退路;大型資料以二進位分片、視窗送出並回報進度
@@ -29,10 +31,11 @@ An operator for socket.io in nodejs and browser.
 <!-- wpt:api:end -->
 
 ## Parts
-`w-conversi` includes 3 parts: 
+`w-conversi` includes 2 parts: 
 * `w-conversi-server`: for nodejs server(`src/WConversiServer.mjs`)
 * `w-conversi-client`: for nodejs(`src/WConversiClient.mjs`) and browser(`dist/w-conversi-client.umd.js`) client
-* `WConversiCore`: transport-agnostic core of protocol 2(serialize, chunk, assemble, windowed send), import from `w-conversi/src/WConversiCore.mjs`
+
+The transport-agnostic core of protocol 2(serialize, chunk, assemble, windowed send, sessions) is provided by `w-convercr`(`import { … } from 'w-convercr/src/WConvercr.mjs'`); `w-conversi` no longer exports it.
 
 ## Installation
 
@@ -186,23 +189,29 @@ await wos.stop()
 ```
 
 ### 身分驗證責任
-本套件不驗證token,只於各關卡呼叫使用方注入之函數;未注入時之預設為放行或無身分.使用方須自行完整驗證——`verifyConn`驗連線與每則請求之token(含本系統使用者存在、啟用、部署方授權),於握手(`apiType:'connect'`)與每則請求(`'execute'`、`'push'`)各呼叫一次,回傳(或resolve)嚴格等於`true`才放行,其他值、拋錯或reject一律拒絕(`'permission denied'`),token撤銷於下一則請求即生效;本套件不提供依token反查執行身分之關卡與表操作授權.處理函數之`ctx`不含token(`execute`為`{ clientId, address }`、`clientPush`為`{ clientId, mode }`),需依身分授權之函數,由使用方於請求之`input`內帶應用層token,於`execute`、`clientPush`之處理函數內自行反查並同等完整驗證(不可只解碼或只查id),含函數層級之角色或成員檢查.
+本套件不驗證token,只於各關卡呼叫使用方注入之函數;未注入時之預設為放行或無身分.使用方須自行完整驗證——`verifyConn`驗連線與每則請求之token(含本系統使用者存在、啟用、部署方授權),於握手(`apiType:'connect'`)與每則請求(`'execute'`、`'push'`)各呼叫一次,回傳(或resolve)嚴格等於`true`才放行,其他值、拋錯或reject一律拒絕(`'permission denied'`),token撤銷於下一則請求即生效;本套件不提供依token反查執行身分之關卡與表操作授權.處理函數之`ctx`不含token(`execute`為`{ clientId, address }`、`clientPush`為`{ clientId, address, mode }`),需依身分授權之函數,由使用方於請求之`input`內帶應用層token,於`execute`、`clientPush`之處理函數內自行反查並同等完整驗證(不可只解碼或只查id),含函數層級之角色或成員檢查.
+- **未給`verifyConn`時,全部連線與請求一律放行(無任何身分檢查)**;生產環境一律須給`verifyConn`,並於上層另行控管存取(綁定位址、防火牆、反向代理).給了而不是函數(或讀取拋錯)者全部拒絕並發一則`error('invalid verifyConn: …')`.
+- `tokenType`為空字串或只含空白者視為未給,用預設`'Bearer'`.
 - 診斷細節(`funLog`、`logDetail`)以該請求之token(`tokenType`之後至少4字元者)為秘密遮罩;`pm.reject`之值亦同.
 
 ### 失敗通道
+- 詞彙以`w-convercr`之`ERR_CODES`為準(`import { ERR_CODES } from 'w-convercr/src/WConvercr.mjs'`);reject值、`error`事件值與`connClose`之`reason`皆屬其中,本套件不增列(例外:`corsOrigins`無效時之`error`警告字串,見`opt.corsOrigins`;以及使用方自行給出之值——伺服器`pm.reject`之值[遮罩後]、`{ signal }`之`signal.reason`——原樣或遮罩後交給呼叫者,不屬固定詞彙).
 - 用戶端`execute`、`push`:成功resolve任何值(含`0`、`false`、`''`、`null`);失敗reject固定詞彙`'disconnected'`、`'disconnected by server'`、`'timeout'`、`'permission denied'`、`'message too large'`、`'too many pending'`、`'server busy'`、`'partial expired'`、`'no handler'`、`'handler error'`、`'protocol error'`、`'protocol version mismatch'`、`'getToken failed'`、`'invalid …: …'`(參數無效),或伺服器`pm.reject`之值(遮罩後);以`{ signal }`中止者reject該`signal.reason`.
-- 斷線:當下尚未落定之`execute`、`push`一律reject `'disconnected'`(傳輸中斷與伺服器主動斷線同;不於重連後補送).傳輸中斷時用戶端自動重連;伺服器主動斷線(`stop()`、協定違規累計3次)時用戶端另發`error('disconnected by server')`且不再自動重連,其後之呼叫reject `'disconnected by server'`(須另建用戶端).
+- 斷線:傳輸中斷時,已送出任一片之`execute`、`push` reject `'disconnected'`(不於重連後補送),用戶端自動重連;尚在等候握手(伺服器hello)之呼叫保留至重連後送出(各受自身`timeout`、`signal`約束).不會再重連者(`ioSettings.reconnection`為`false`,或重連次數耗盡)視為終止:排隊與其後之呼叫皆reject `'disconnected'`,用戶端發一次`error('disconnected')`,須另建用戶端.伺服器主動斷線(`stop()`、片段或封套之協定違規累計3次)時,在途、排隊與其後之呼叫皆reject `'disconnected by server'`,用戶端另發`error('disconnected by server')`、`connClose`之`reason`為`'disconnected by server'`,且不再自動重連(須另建用戶端);socket.io封包本身不合(見〈Breaking changes〉#11)者,伺服器直接中斷傳輸,用戶端視同傳輸中斷而重連.握手被拒(`'permission denied'`)後用戶端永久關閉、不再自動重試(見〈Upgrade Notes〉).`close()`後之呼叫reject `'disconnected'`(用戶端已因伺服器主動斷線而永久關閉者,其後之`close()`不改寫既有之終態,呼叫仍reject `'disconnected by server'`).
+- 邊界:①`stop()`只通知已完成握手(已有連線會期)之用戶端;尚在握手中(`verifyConn`之結果未出)之用戶端收不到通知,與網路中斷同樣持續重試,停止期間才落定之握手結果以中斷傳輸收尾(不送`'permission denied'`,否則用戶端會永久關閉),故伺服器重啟後可自動重新連上.②`connReconnect`於socket.io之重連事件(傳輸重新連上)即發,早於伺服端hello;呼叫於hello完成後才送出.③單一片之ack逾時(`ackTimeoutMs`)時,已交給傳輸之位元組無從收回,核心以異常中斷(`terminate`)整條連線,同連線其他在途呼叫一併reject `'disconnected'`,用戶端自動重連(改前只有該則呼叫得`'timeout'`;見〈Breaking changes〉#14).
 - 用戶端`push`成功resolve `undefined`;伺服器之`clientPush`不自動轉送其他用戶端(需轉送者於處理函數內呼叫`pushAll`或`pushTo`).
 - 用戶端握手前之`getToken`拋錯或reject:發`error('getToken failed')`並關閉用戶端(不以空token握手),其後之呼叫reject `'getToken failed'`;每則請求前之`getToken`失敗則該則reject `'getToken failed'`並發`error('getToken failed')`,用戶端不關閉.
-- 用戶端`connOpen`於連線建立時發出(早於hello協商);呼叫於hello完成後才送出.
+- 用戶端`connOpen`於握手完成(收到伺服端hello)後才發出;呼叫於hello完成後才送出.
 - 伺服端`error`事件與用戶端`error`事件:只發固定詞彙字串(與他套件以物件為`error`引數者不同,共用監聽者時須分辨);細節經`funLog`(wsemi getDiag,遮罩憑證).
 - `pushAll`先檢查資料可否序列化,0連線時亦reject `'invalid output: must be serializable'`;可序列化而0連線時resolve `{ total: 0, ok: 0, failed: 0 }`.
 - `onTrace`:觀察事件(凍結物件,不含資料值),供測試同步與監看.
 
 ### 上限與資源
-- 收端之片數上限為`ceil(maxMessageBytes / min(chunkBytes, 16384))`(16384為協定之最小片長`MIN_CHUNK_BYTES`),使片長較小之一端送出之合法訊息不被判過大;單片訊息即收即交,不受組裝中之訊息數與位元組上限約束(仍受`maxMessageBytes`約束).
+- 收端之片數上限為`ceil(maxMessageBytes / min(chunkBytes, 16384))`(16384為協定之最小片長`MIN_CHUNK_BYTES`),使片長較小之一端送出之合法訊息不被判過大;多片訊息之非末片短於此最小片長者以`'protocol error'`拒收並計違規(兩端皆用本套件者不受影響:非末片恆為兩端`chunkBytes`之較小者);單片訊息即收即交,不受組裝中之訊息數與位元組上限約束(仍受`maxMessageBytes`約束).
 - 已拒收(`too many pending`、`server busy`等)訊息之後續片,片數與原片相同且`seq < total`者回原碼且不計違規(每id至多16片);其餘照常檢查.
-- 伺服器`maxInflightPerConn`計入處理中之請求與驗證中之推送,至處理函數之`pm`落定才釋放:請求被取消(逾時、`signal`)後,處理函數未落定前仍占名額,以限制同時執行之處理函數數.
+- 伺服器`maxInflightPerConn`(每連線,預設64)為兩項上限:**請求名額**——`execute`自收到起占用一個名額,至其回覆之全部片段獲對端ack(或被取消、ack逾時、連線結束)才釋放,監聽者落定`pm`並不釋放;故慢速連線(遲遲不ack回覆)可能使新請求得`'too many pending'`(預期之背壓,可稍後重試或調高`maxInflightPerConn`).請求被取消(逾時、`signal`)後,處理函數未落定前仍占名額,以限制同時執行之處理函數數;客戶端`push`(無回覆)驗證通過並回ack即釋放.**外送上限**——`pushAll`、`pushTo`於該連線之外送(含傳送中之回覆)達此數時以`'server busy'`落定;回覆本身不因此被拒.
+- 兩端對端hello之`chunkBytes`須為16384～1048576,不合者`'protocol version mismatch'`.socket.io無獨立之客戶端hello,故客戶端於握手`auth`另帶己方`chunkBytes`,伺服端以不超過它之片長外送(舊客戶端不送者,伺服端用己方片長).
+- 其餘上限(`maxMessageBytes`、`maxPendingPerConn`、`maxPendingBytesPerConn`、`maxPendingBytesTotal`、`window`、`ackTimeoutMs`、`partialTtlMs`)與惡意輸入之處置見`w-convercr`之README〈資源上限與惡意輸入〉.
 
 ### 值之往返
 序列化為wsemi obj2u8arr(2026-12-08實測):`0`、`false`、`''`、`null`、`{}`、`[]`與`Uint8Array`(直接、為物件屬性值或陣列元素)原樣往返;值為`undefined`之鍵消失;`NaN`、`±Infinity`成`null`;`-0`成`0`;`Date`成ISO字串;`Error`成`'Error: 訊息'`;`BigInt`與循環參照為`'invalid input: must be serializable'`.
@@ -213,7 +222,33 @@ await wos.stop()
 
 ## Breaking changes
 
-本版起協定 2,與先前各版不互通(版本號維持1.0.94;1.x之用戶端連本版伺服器會被忽略,本版用戶端連1.x伺服器於`ackTimeoutMs`內未收到hello即發`error('protocol version mismatch')`並關閉).
+### 自1.0.101升級(改用共用核心`w-convercr`)
+線上協定(協定2:事件`wcv:hello`、`wcv:c`、`wcv:err`、封套、片標頭)與兩個類別之opt、成員、事件不變,**新舊版可互通**(舊用戶端連新伺服端、新用戶端連舊伺服端,小訊息、多片大訊息、取消、逾時、推送、權杖不過皆通過;唯兩端`chunkBytes`不同時之限制見〈Upgrade Notes〉).以下為可觀察之改變:
+
+| # | 改前(1.0.101) | 改後 |
+|---|---|---|
+| 1 | `connOpen`於socket連上即發 | 握手完成(收到伺服端hello)後才發;呼叫於此時才送出 |
+| 2 | 伺服器`stop()`時在途呼叫reject `'disconnected'` | reject `'disconnected by server'`;詞彙以`w-convercr`之`ERR_CODES`為準 |
+| 3 | 握手被拒(`'permission denied'`)後用戶端仍自動重試 | 用戶端永久關閉、不再重試;換權杖須另建用戶端 |
+| 4 | 對端hello之`chunkBytes`不檢查範圍 | 須為16384～1048576,不合者`'protocol version mismatch'` |
+| 5 | 伺服端請求名額於處理函數落定即釋放;推送無外送上限 | 請求名額計至回覆送達(對端ack)才釋放,慢速連線可能得`'too many pending'`;`pushAll`/`pushTo`達外送上限者`'server busy'` |
+| 6 | `tokenType`為空字串或只含空白時,授權字串以空白起頭(`' <token>'`) | 視為未給,用`'Bearer'` |
+| 7 | 遠端拋出之內部錯誤可能使行程結束或外流原文 | 一律隔離並遮罩(依`w-convercr`規則帳本) |
+| 8 | `connClose`之`reason`為socket.io原字串(`'io server disconnect'`、`'transport close'`等) | 取`ERR_CODES`詞彙(`'disconnected'`、`'disconnected by server'`) |
+| 9 | 傳輸中斷(非伺服器主動)時,尚在等候hello之呼叫reject `'disconnected'` | 會自動重連者保留至重連後送出(各受自身`timeout`、`signal`約束);停用重連者仍reject `'disconnected'` |
+| 10 | 伺服器主動斷線、`stop()`、協定違規累計3次時,排隊中之呼叫reject `'disconnected'` | 在途、排隊與其後之呼叫一律`'disconnected by server'` |
+| 11 | 封包守門(socket.io封包標頭不合)一次違規即斷線,`onTrace`為單一`{ type:'protocol-violation', code:'packet', count:3 }` | 守門與核心共用同一違規計數:一次違規計3次,`onTrace`為`protocol-violation`之`code:'protocol error'`、`count`依序1、2、3,斷線並發一則`error('protocol error')`;握手通過前(尚無會期)者只發`error('protocol error')`並斷線,無`onTrace`事件;斷線行為不變 |
+| 12 | `clientPush`之`ctx`為`{ clientId, mode }` | 為`{ clientId, address, mode }`(新增`address`) |
+| 13 | `src/WConversiCore.mjs`、`src/listeners.mjs`、`dist/w-conversi-core.umd.js`匯出 | **移除**;核心改由`w-convercr`匯入,本套件不留轉出檔 |
+| 14 | 單一片ack逾時(`ackTimeoutMs`)只使該則呼叫reject `'timeout'`,連線不受影響 | 已交給傳輸之位元組無從收回,核心以異常中斷整條連線:該則呼叫reject `'timeout'`,同連線其他在途呼叫reject `'disconnected'`,用戶端自動重連(核心政策,`w-convercr`規則帳本R-CR-10) |
+| 15 | `verifyConn`之引數物件可寫 | 引數物件為凍結物件(`apiType`、`authorization`、`query`、`headers`、`address`唯讀);改寫它者於嚴格模式(ES模組)拋錯,拋錯視為驗證失敗(`'permission denied'`),非嚴格模式靜默無效 |
+| 16 | 對端之非成功ack:`ok`不為`true`且`code`屬`ACK_CODES`者即以該`code`落定 | 核心較嚴:須`ok === false`且`code`屬`ACK_CODES`,`ok`缺漏或非布林者為`'protocol error'`;本套件兩端皆經核心送出,新舊版互通不受影響 |
+| 17 | 停用重連(`ioSettings.reconnection:false`)之用戶端於傳輸中斷後不發`error`,其後之呼叫等到自身逾時(`timeout:0`則永不落定) | 視為終止:發一次`error('disconnected')`,其後之呼叫立即reject `'disconnected'`;須另建用戶端 |
+| 18 | 伺服器以進行中`execute`之`id`送來推送封套者,照常發`serverPush`並使該呼叫之閒置逾時重新計時 | 視為協定違規:不發`serverPush`,該呼叫reject `'protocol error'`(本套件之伺服器不會如此送出;推送一律另產`id`) |
+| 19 | `stop()`期間之握手回`'permission denied'` | 中斷傳輸而不回`'permission denied'`(握手被拒現為永久關閉,見#3;伺服器停止不是拒絕) |
+
+### 自先前各版(1.x,版本號1.0.94以前)升級
+本版起協定 2,與先前各版不互通(1.x之用戶端連本版伺服器會被忽略,本版用戶端連1.x伺服器於`ackTimeoutMs`內未收到hello即發`error('protocol version mismatch')`並關閉).
 
 | 先前各版(1.x) | 本版(協定2) |
 |---|---|
@@ -234,12 +269,15 @@ await wos.stop()
 
 ### Upgrade Notes
 - 自建伺服器預設只綁定`127.0.0.1`(只接受本機連線);需對外服務者明給 `host: '0.0.0.0'`.
-- 與傳輸無關之核心另由`w-conversi/src/WConversiCore.mjs`匯出(`encodeEnvelope`、`decodeEnvelope`、`createAssembler`、`sendChunks`、`PROTOCOL_VERSION`、`MIN_CHUNK_BYTES`、`ACK_CODES`等),不引用socket.io與hapi.
+- **核心改由`w-convercr`匯入**:`w-conversi/src/WConversiCore.mjs`與`w-conversi/src/listeners.mjs`已移除,不提供轉出;原自它們取用`encodeEnvelope`、`decodeEnvelope`、`createAssembler`、`sendChunks`、`PROTOCOL_VERSION`、`MIN_CHUNK_BYTES`、`ACK_CODES`等者,改`import { … } from 'w-convercr/src/WConvercr.mjs'`(具名匯出,無default).`WConversiServer`、`WConversiClient`之入口不變.
+- **握手被拒後不再自動重試**:伺服器`verifyConn`於握手(`apiType:'connect'`)拒絕時,用戶端收到`'permission denied'`、發`error('permission denied')`並永久關閉,其後之呼叫皆reject `'permission denied'`.換權杖後須另建用戶端(`new WConversiClient(...)`);只靠`getToken`回傳新值不會重連.
+- **未給`verifyConn`時,全部連線與請求一律放行**:無任何身分檢查.生產環境務必給`verifyConn`並於上層控管存取.
+- `connClose`之`reason`改為`ERR_CODES`詞彙(`'disconnected'`、`'disconnected by server'`),判斷原socket.io字串(`'io server disconnect'`、`'transport close'`)者須改.
+- `tokenType`為空字串或只含空白者視為未給,用`'Bearer'`.
+- 用戶端於握手`auth`另帶`chunkBytes`(己方之片長),使伺服端不以大於用戶端接收上限之片長外送;舊伺服端(1.0.101)忽略此鍵,故**新用戶端若設較小之`chunkBytes`(小於舊伺服端之預設512KiB)連舊伺服端,舊伺服端之大回覆會被用戶端以`'protocol error'`拒收**——兩端`chunkBytes`相同(預設)者不受影響;混版期間請讓用戶端與舊伺服端採相同`chunkBytes`,或先升級伺服端.
 - `opt.serverHapi`給了而非Hapi伺服器即同步拋錯;Hapi伺服器之`listener`須為`http.Server`或`https.Server`(以`http2`為listener者不支援).
-- 前後端須同時升級;混用時之行為見上段.
-
-### 入口不再有 default 匯出
-`w-conversi/src/WConversiCore.mjs`只有具名匯出;以原始碼路徑取用整組者改`import * as WConversiCore from 'w-conversi/src/WConversiCore.mjs'`.`WConversiServer`、`WConversiClient`之入口不變.
+- 前後端混版可互通(見上表,兩端`chunkBytes`相同者),但上表之行為改變僅於兩端皆為新版時完整成立;新用戶端之`chunkBytes`小於舊伺服端者見上列「用戶端於握手`auth`另帶`chunkBytes`」一項之限制.
+- `verifyConn`之引數物件為凍結物件(Breaking changes #15);`pm.reject`之值與`signal.reason`不屬`ERR_CODES`(見〈失敗通道〉).
 
 ## Documentation
 To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-conversi/WConversiServer.html).

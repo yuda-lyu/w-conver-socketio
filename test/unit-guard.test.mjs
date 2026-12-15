@@ -1,11 +1,10 @@
 import assert from 'assert'
-import Evem from 'wsemi/src/evem.mjs'
-import checkPacket from '../src/packetGuard.mjs'
-import { getListenerEntries, callListenerEntry } from '../src/listeners.mjs'
+import checkPacket, { MAX_VIOLATIONS, attachPacketGuard } from '../src/packetGuard.mjs'
 
 
 //本檔對應規則帳本 R2(封包守門: BINARY_EVENT 之附件數恰為 1、事件名為 'wcv:c'、無 BINARY_ACK、只用預設命名空間)
-//與 R11(監聽者逐一呼叫: 保留 eventemitter3 之 once 與 this; 取不到內部結構時退回 listeners())
+//與 T2(封包守門與核心共用同一違規計數: attachPacketGuard只通知轉接層一次, 轉接層以MAX_VIOLATIONS次onViolation交核心計數)
+//監聽者逐一呼叫(舊R11)已由 w-convercr 與 wsemi 之 evEmit 負責, 不在本檔
 
 
 describe('unit-guard', function() {
@@ -65,102 +64,78 @@ describe('unit-guard', function() {
 
     })
 
-    describe('listeners(逐一呼叫, 保留once與this)', function() {
+    describe('attachPacketGuard(掛上engine之packet事件; 只通知一次; 不合格封包改型別)', function() {
 
-        it('getListenerEntries: 單一與多個監聽者皆回{ fn, context, once }; 未給context者為emitter; 回傳為複本', function() {
-            let ee = Evem()
-            let ctx = { k: 1 }
-            let f1 = () => {}
-            let f2 = () => {}
-            ee.on('a', f1, ctx)
-            assert.deepStrictEqual(getListenerEntries(ee, 'a').map((e) => [e.fn, e.context, e.once]), [[f1, ctx, false]])
-            ee.once('a', f2)
-            let es = getListenerEntries(ee, 'a')
-            assert.deepStrictEqual(es.map((e) => [e.fn, e.context, e.once]), [[f1, ctx, false], [f2, ee, true]])
-            es.length = 0
-            assert.strictEqual(ee.listenerCount('a'), 2)
-            assert.deepStrictEqual(getListenerEntries(ee, 'none'), [])
-        })
-
-        it('getListenerEntries: emitter之prefixed為字串時以「前綴+名稱」取內部結構', function() {
-            let fn = () => {}
-            let c = {}
-            let ee = {
-                constructor: { prefixed: '~' },
-                _events: { '~x': { fn, context: c, once: true }, 'x': { fn: () => {}, context: null, once: false } },
-                listeners: () => [],
-            }
-            assert.deepStrictEqual(getListenerEntries(ee, 'x'), [{ fn, context: c, once: true }])
-        })
-
-        it('getListenerEntries: 內部結構取不到或讀取拋錯 → 退回listeners()(非once、this為emitter); listeners()亦拋錯 → 空陣列', function() {
-            let f = () => {}
-            let a = { listeners: () => [f] }
-            assert.deepStrictEqual(getListenerEntries(a, 'x'), [{ fn: f, context: a, once: false }])
-            let b = { listeners: () => [f] }
-            Object.defineProperty(b, '_events', {
-                get() {
-                    throw new Error('x')
+        //最小engine替身: 只有on, 取回掛上之處理函數以直接餵封包
+        let mkEng = () => {
+            let h = null
+            return {
+                on(name, fn) {
+                    assert.strictEqual(name, 'packet')
+                    h = fn
                 },
-            })
-            assert.deepStrictEqual(getListenerEntries(b, 'x'), [{ fn: f, context: b, once: false }])
-            let c = {
-                listeners: () => {
-                    throw new Error('y')
-                }
+                feed(p) {
+                    h(p)
+                    return p
+                },
             }
-            assert.deepStrictEqual(getListenerEntries(c, 'x'), [])
+        }
+
+        it('MAX_VIOLATIONS為3(與核心之單一連線違規上限同值, 見T3之接線案以真實連線釘住)', function() {
+            assert.strictEqual(MAX_VIOLATIONS, 3)
         })
 
-        it('getListenerEntries: 內部陣列中無fn之元素被濾除', function() {
-            let f = () => {}
-            let ee = { constructor: {}, _events: { x: [null, { fn: 1 }, { fn: f, context: 2, once: false }] }, listeners: () => [] }
-            assert.deepStrictEqual(getListenerEntries(ee, 'x'), [{ fn: f, context: 2, once: false }])
-        })
-
-        it('callListenerEntry: once者於呼叫前移除; this為context; 參數原樣傳入', function() {
-            let ee = Evem()
-            let ctx = { k: 2 }
-            let seen = []
-            ee.once('a', function(x, y) {
-                seen.push([this, x, y, ee.listenerCount('a')])
-            }, ctx)
-            ee.on('a', () => {})
-            let [e1] = getListenerEntries(ee, 'a')
-            callListenerEntry(ee, 'a', e1, [1, 2])
-            assert.deepStrictEqual(seen, [[ctx, 1, 2, 1]])
-            assert.strictEqual(ee.listenerCount('a'), 1)
-        })
-
-        it('callListenerEntry: 移除once監聽者拋錯仍呼叫; 同步拋錯交呼叫端; 回傳Promise之reject被吞', async function() {
+        it('合格封包原樣放行(型別不改、不通知); 不合格者改型別為wcv-dropped並同步通知一次', function() {
+            let eng = mkEng()
             let n = 0
-            let ee = {
-                removeListener: () => {
-                    throw new Error('r')
-                }
-            }
-            let inc = () => {
+            attachPacketGuard(eng, () => {
                 n += 1
-            }
-            callListenerEntry(ee, 'a', { fn: inc, context: null, once: true }, [])
+            })
+            let ok = eng.feed({ type: 'message', data: '51-["wcv:c",{}]' })
+            assert.strictEqual(ok.type, 'message')
+            assert.strictEqual(n, 0)
+            let bad = eng.feed({ type: 'message', data: '61-0[]' })
+            assert.strictEqual(bad.type, 'wcv-dropped')
             assert.strictEqual(n, 1)
-            let bad = () => {
-                throw new Error('sync')
-            }
-            assert.throws(() => callListenerEntry(ee, 'a', { fn: bad, context: null, once: false }, []), /sync/)
-            let unhandled = []
-            let onU = (r) => unhandled.push(r)
-            process.on('unhandledRejection', onU)
-            try {
-                callListenerEntry(ee, 'a', { fn: () => Promise.reject(new Error('async')), context: null, once: false }, [])
-                for (let k = 0; k < 3; k++) {
-                    await new Promise((resolve) => setImmediate(resolve))
-                }
-            }
-            finally {
-                process.off('unhandledRejection', onU)
-            }
-            assert.deepStrictEqual(unhandled, [])
+        })
+
+        it('不合格之後, 其後之封包(含合格者)一律改型別且不再通知', function() {
+            let eng = mkEng()
+            let n = 0
+            attachPacketGuard(eng, () => {
+                n += 1
+            })
+            eng.feed({ type: 'message', data: '50-["wcv:c",' })
+            let later = [
+                eng.feed({ type: 'message', data: '51-["wcv:c",{}]' }),
+                eng.feed({ type: 'message', data: '2["wcv:hello",{}]' }),
+                eng.feed({ type: 'ping', data: '' }),
+            ]
+            assert.deepStrictEqual(later.map((p) => p.type), ['wcv-dropped', 'wcv-dropped', 'wcv-dropped'])
+            assert.strictEqual(n, 1)
+        })
+
+        it('通知函數拋錯不外洩(仍已改型別); 封包不可寫(frozen)時不外拋', function() {
+            let eng = mkEng()
+            attachPacketGuard(eng, () => {
+                throw new Error('x')
+            })
+            let p = eng.feed({ type: 'message', data: '6' })
+            assert.strictEqual(p.type, 'wcv-dropped')
+            let eng2 = mkEng()
+            let n = 0
+            attachPacketGuard(eng2, () => {
+                n += 1
+            })
+            let f = Object.freeze({ type: 'message', data: '6' })
+            assert.doesNotThrow(() => eng2.feed(f))
+            assert.strictEqual(n, 1)
+        })
+
+        it('engine缺on或為空值 → 不作用且不拋錯', function() {
+            assert.doesNotThrow(() => attachPacketGuard(null, () => {}))
+            assert.doesNotThrow(() => attachPacketGuard({}, () => {}))
+            assert.doesNotThrow(() => attachPacketGuard({ on: 1 }, () => {}))
         })
 
     })

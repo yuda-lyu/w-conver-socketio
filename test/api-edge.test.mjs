@@ -146,7 +146,8 @@ describe('api-edge', function() {
             },
         }))
         await assert.rejects(c.wo.execute('f'), (e) => e === 'getToken failed')
-        assert.ok(c.errors.includes('getToken failed'), JSON.stringify(c.errors))
+        //error事件恰一次: 核心已於getToken失敗時發出, 轉接層之finish(code, false)不得再發(withError為false時不重複通報)
+        assert.deepStrictEqual(c.errors, ['getToken failed'])
         assert.ok(!got.includes('connect'), JSON.stringify(got))
     })
 

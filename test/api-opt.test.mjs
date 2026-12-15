@@ -103,6 +103,20 @@ describe('api-opt', function() {
         ])
     })
 
+    it('debug警告全文: 傳輸專屬鍵(url、pathPolling、ioSettings、host)無效 → 訊息結尾之預設描述為各鍵之預設值', function() {
+        //規格: wsemi getOptReader 規則7之警告格式'[tag] invalid opt.<鍵>: must be <desc>, using default <defDesc>'; defDesc為各鍵之預設值(4.4)
+        let msgs = []
+        parseOptC({ url: '', pathPolling: 'x', ioSettings: 'x', debug: true, funLog: (m) => msgs.push(m) })
+        parseOptS({ host: '', pathPolling: 'x', debug: true, funLog: (m) => msgs.push(m) })
+        assert.deepStrictEqual(msgs, [
+            `[w-conversi client] invalid opt.url: must be a non-empty string, using default 'http://localhost:8080'`,
+            `[w-conversi client] invalid opt.pathPolling: must be a string starting with /, using default '/socket.io'`,
+            '[w-conversi client] invalid opt.ioSettings: must be a plain object, using default {}',
+            `[w-conversi server] invalid opt.host: must be a non-empty string, using default '127.0.0.1'`,
+            `[w-conversi server] invalid opt.pathPolling: must be a string starting with /, using default '/socket.io'`,
+        ])
+    })
+
     it('ioSettings: 只取白名單鍵並複製; auth、parser、path、forceNew、autoConnect 忽略並警告', function() {
         let msgs = []
         let tr = ['polling']

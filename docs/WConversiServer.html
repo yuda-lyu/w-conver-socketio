@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConversiClient.html">WConversiClient</a><ul class='methods'><li data-type='method'><a href="WConversiClient.html#.close">close</a></li><li data-type='method'><a href="WConversiClient.html#.execute">execute</a></li><li data-type='method'><a href="WConversiClient.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiClient.html#.push">push</a></li></ul></li><li><a href="WConversiServer.html">WConversiServer</a><ul class='methods'><li data-type='method'><a href="WConversiServer.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiServer.html#.pushAll">pushAll</a></li><li data-type='method'><a href="WConversiServer.html#.pushTo">pushTo</a></li><li data-type='method'><a href="WConversiServer.html#.stop">stop</a></li></ul></li></ul><h3>Global</h3><ul><li><a href="global.html#callListenerEntry">callListenerEntry</a></li><li><a href="global.html#getListenerEntries">getListenerEntries</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConversiClient.html">WConversiClient</a><ul class='methods'><li data-type='method'><a href="WConversiClient.html#.close">close</a></li><li data-type='method'><a href="WConversiClient.html#.execute">execute</a></li><li data-type='method'><a href="WConversiClient.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiClient.html#.push">push</a></li></ul></li><li><a href="WConversiServer.html">WConversiServer</a><ul class='methods'><li data-type='method'><a href="WConversiServer.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiServer.html#.pushAll">pushAll</a></li><li data-type='method'><a href="WConversiServer.html#.pushTo">pushTo</a></li><li data-type='method'><a href="WConversiServer.html#.stop">stop</a></li></ul></li></ul><h3>Global</h3><ul><li><a href="global.html#attachPacketGuard">attachPacketGuard</a></li></ul>
     
 </nav>
 
@@ -77,16 +77,17 @@
     <dd class="tag-description"><ul class="dummy"><li><p>建立SocketIO伺服器(協定版本2; 與1.x不互通)</p>
 <p>身分驗證責任: 本套件不驗證token, 只於各關卡呼叫使用方注入之函數; 未注入時之預設為放行或無身分.
 使用方須自行完整驗證——verifyConn 驗連線與每則請求之token(含本系統使用者存在、啟用、部署方授權), 於握手(apiType='connect')與每則請求(apiType='execute'、'push')各呼叫一次, 回傳(或resolve)嚴格等於true才放行, 其他值、拋錯或reject一律拒絕(permission denied), token撤銷於下一則請求即生效;
-本套件不提供依token反查執行身分之關卡(getUserIdByToken)與表操作授權(authorizeExec); 處理函數之ctx不含token(execute之ctx為{ clientId, address }, clientPush之ctx為{ clientId, mode }),
+未給verifyConn時全部連線與請求一律放行(須自行於上層控管存取); 本套件不提供依token反查執行身分之關卡(getUserIdByToken)與表操作授權(authorizeExec); 處理函數之ctx不含token(execute之ctx為{ clientId, address }, clientPush之ctx為{ clientId, address, mode }),
 需依身分授權之函數, 由使用方於請求之input內帶應用層token, 於execute、clientPush之處理函數內自行反查並同等完整驗證(不可只解碼或只查id), 含函數層級之角色或成員檢查.</p>
-<p>實測(2026-12-08, Node 24, 迴環; MiB/s): opt.window之吞吐於RTT≈0時對窗口不敏感(20MiB, 各窗口3次取中位數: w1 159.6、w4 133.3、w16 185.9), 於模擬RTT≈40ms(8MiB、chunk 512KiB, 各窗口1次)時隨窗口上升(w1 7.3、w4 25.3、w16 50.5);
+<p>協定與會期(分片與組裝、握手、請求與回覆、推送、取消、逾時、資源上限、監聽者隔離、診斷遮罩)由w-convercr提供, 本類別只管理傳輸(Hapi/HTTP、socket.io、握手時之verifyConn、封包守門、停止).
+實測(2026-12-08, Node 24, 迴環; MiB/s): opt.window之吞吐於RTT≈0時對窗口不敏感(20MiB, 各窗口3次取中位數: w1 159.6、w4 133.3、w16 185.9), 於模擬RTT≈40ms(8MiB、chunk 512KiB, 各窗口1次)時隨窗口上升(w1 7.3、w4 25.3、w16 50.5);
 輪詢傳輸之單一POST上限為maxHttpBufferSize=ceil(chunkBytes/3)×4+65536(chunk 512KB為764588), 實測最大POST 699158位元組(餘裕65430).</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line274">line 274</a>
+        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line214">line 214</a>
     </li></ul></dd>
     
 
@@ -534,7 +535,7 @@ wo.ready.then((ok) => {
                 </td>
             
 
-            <td class="description last"><p>輸入每片位元組數(16384～1048576)，與客戶端取較小者，預設512KB</p></td>
+            <td class="description last"><p>輸入每片位元組數(16384～1048576)，預設512KB</p></td>
         </tr>
 
     
@@ -730,7 +731,7 @@ wo.ready.then((ok) => {
                 </td>
             
 
-            <td class="description last"><p>輸入每連線處理中之execute數上限(1～1024)，預設64</p></td>
+            <td class="description last"><p>輸入每連線請求名額(1～1024)：處理中之execute與回覆外送中者合計，回覆全部片段獲ack才釋放；推送外送達此數時pushAll、pushTo以'server busy'落定，預設64</p></td>
         </tr>
 
     
@@ -888,7 +889,7 @@ wo.ready.then((ok) => {
                 </td>
             
 
-            <td class="description last"><p>輸入觀察回調(e)=&gt;{}，e為凍結之{ type, ... }，type為'send-chunk'、'ack'、'ack-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'reply-dropped'、'stop'，不含資料值</p></td>
+            <td class="description last"><p>輸入觀察回調(e)=&gt;{}，e為凍結之{ type, ... }，type為'send-chunk'、'ack'、'ack-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'reply-dropped'、'verify-late'、'hello-timeout'、'stop'，不含資料值</p></td>
         </tr>
 
     
@@ -1097,7 +1098,7 @@ wo.ready.then((ok) => {
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line891">line 891</a>
+        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line427">line 427</a>
     </li></ul></dd>
     
 
@@ -1169,14 +1170,15 @@ wo.ready.then((ok) => {
     
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>解析伺服器之opt(供WConversiServer與測試使用; 不改寫opt)</p>
-<p>同步throw只限: 已移除之鍵(strSplitLength)給了值; opt非一般物件(陣列、數字等, 讀嚴格鍵serverHapi時); serverHapi給了而非Hapi伺服器或已被其他實例掛載.
+<p>同一個讀取器先交w-convercr之readSessionOpt(會期共用鍵), 再讀傳輸專屬之鍵(serverHapi、port、host、pathPolling、corsOrigins), 每鍵只讀一次.
+同步throw只限: 已移除之鍵(strSplitLength)給了值; opt非一般物件(陣列、數字等, 讀嚴格鍵serverHapi時); serverHapi給了而非Hapi伺服器或已被其他實例掛載.
 其餘鍵給了而無效時取預設(opt.debug為true時警告, 不含值); verifyConn給了而非函數、corsOrigins給了而無效者另列於errs(建構後以error事件通知).</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line121">line 121</a>
+        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line112">line 112</a>
     </li></ul></dd>
     
 
@@ -1340,13 +1342,13 @@ wo.ready.then((ok) => {
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>對當下已驗證之全部連線各送一次(資料只序列化一次)</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>對當下已通過握手之全部連線各送一次(資料只序列化一次)</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line823">line 823</a>
+        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line389">line 389</a>
     </li></ul></dd>
     
 
@@ -1505,7 +1507,7 @@ wo.ready.then((ok) => {
 
         
 <div class="param-desc">
-    <p>回傳Promise，resolve{ total, ok, failed }；資料不可序列化reject'invalid output: must be serializable'、過大reject'message too large'</p>
+    <p>回傳Promise，resolve{ total, ok, failed }(外送達maxInflightPerConn之連線計入failed)；資料不可序列化reject'invalid output: must be serializable'、過大reject'message too large'、停止中reject'disconnected'</p>
 </div>
 
 
@@ -1548,7 +1550,7 @@ wo.ready.then((ok) => {
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line860">line 860</a>
+        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line405">line 405</a>
     </li></ul></dd>
     
 
@@ -1739,7 +1741,7 @@ wo.ready.then((ok) => {
 
         
 <div class="param-desc">
-    <p>回傳Promise，全部片段ack即resolve；連線不存在或途中斷線reject'disconnected'</p>
+    <p>回傳Promise，全部片段ack即resolve；連線不存在或途中斷線reject'disconnected'、外送達maxInflightPerConn reject'server busy'、ack逾時reject'timeout'</p>
 </div>
 
 
@@ -1776,13 +1778,13 @@ wo.ready.then((ok) => {
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>停止(恆resolve, 冪等): 握手一律拒 → 在途以disconnected落定、組裝與計時器清空 → 斷開全部連線 → 關閉engine.io → 自建者停止Hapi; 給serverHapi者只卸載本套件之監聽並還原掛載前之request監聽(外部Hapi照常服務其他路由)</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>停止(恆resolve, 冪等): 握手一律拒 → 核心結束全部會期(在途與外送中者落定、組裝與計時器清空) → 斷開全部連線 → 關閉engine.io → 自建者停止Hapi; 給serverHapi者只卸載本套件之監聽並還原掛載前之request監聽(外部Hapi照常服務其他路由)</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line922">line 922</a>
+        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line455">line 455</a>
     </li></ul></dd>
     
 
@@ -1889,7 +1891,7 @@ wo.ready.then((ok) => {
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 15:10:01 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 15 2026 22:19:33 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

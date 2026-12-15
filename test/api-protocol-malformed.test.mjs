@@ -1,6 +1,6 @@
 import assert from 'assert'
 import ioClient from 'socket.io-client'
-import { encodeEnvelope } from '../src/WConversiCore.mjs'
+import { encodeEnvelope } from 'w-convercr/src/WConvercr.mjs'
 import { startServer, startRawServer, openClient, newClient, createTracker, waitEvent, waitConns } from './tools/harness.mjs'
 import { snapshotProto } from './tools/chunkVectors.mjs'
 
@@ -52,6 +52,7 @@ describe('api-protocol-malformed', function() {
     }
 
     let one = Buffer.from([1, 2, 3])
+    let full = Buffer.alloc(K16, 1) //多片訊息之非末片: 須達協定之最小片長(16384)
     let VEC = [
         ['seq為Infinity(JSON為null)', { id: 'a1', seq: Infinity, total: 1 }, one, 'protocol error'],
         ['seq為-1', { id: 'a1', seq: -1, total: 1 }, one, 'protocol error'],
@@ -62,6 +63,7 @@ describe('api-protocol-malformed', function() {
         ['total近2^32', { id: 'a1', seq: 0, total: 4294967295 }, one, 'message too large'],
         ['seq ≥ total', { id: 'a1', seq: 1, total: 1 }, one, 'protocol error'],
         ['新id之seq非0', { id: 'a1', seq: 1, total: 2 }, one, 'protocol error'],
+        ['非末片短於最小片長', { id: 'a1', seq: 0, total: 2 }, Buffer.alloc(K16 - 1, 1), 'protocol error'],
         ['酬載非二進位', { id: 'a1', seq: 0, total: 1 }, 'text', 'protocol error'],
         ['酬載為空', { id: 'a1', seq: 0, total: 1 }, Buffer.alloc(0), 'protocol error'],
         ['酬載超過chunkBytes', { id: 'a1', seq: 0, total: 1 }, Buffer.alloc(K16 + 1), 'protocol error'],
@@ -130,9 +132,9 @@ describe('api-protocol-malformed', function() {
     it('超量拒收(too many pending)不計違規', async function() {
         let s = tk.server(await startServer({ chunkBytes: K16, maxPendingPerConn: 1 }))
         let k = await raw(s)
-        assert.deepStrictEqual(await rawSend(k, { id: 'p1', seq: 0, total: 2 }, one), { ok: true })
+        assert.deepStrictEqual(await rawSend(k, { id: 'p1', seq: 0, total: 2 }, full), { ok: true })
         for (let n = 0; n < 4; n++) {
-            assert.deepStrictEqual(await rawSend(k, { id: 'p' + (n + 2), seq: 0, total: 2 }, one), { ok: false, code: 'too many pending' })
+            assert.deepStrictEqual(await rawSend(k, { id: 'p' + (n + 2), seq: 0, total: 2 }, full), { ok: false, code: 'too many pending' })
         }
         assert.ok(k.connected)
         assert.ok(!s.traces.evs.some((e) => e.type === 'protocol-violation'))
@@ -162,7 +164,8 @@ describe('api-protocol-malformed', function() {
             let [reason] = await dis
             assert.strictEqual(reason, 'transport close')
             assert.deepStrictEqual(s.errors, ['protocol error'])
-            assert.ok(s.traces.evs.some((e) => e.type === 'protocol-violation' && e.code === 'packet'))
+            //改前code為'packet'、count為3之單一事件; 封包守門改與核心共用同一違規計數, 事件為核心之'protocol error'並累計至3(規則帳本T3: 守門與核心共用同一違規計數)
+            assert.ok(s.traces.evs.some((e) => e.type === 'protocol-violation' && e.code === 'protocol error' && e.count === 3))
             let c = tk.client(await openClient(s.url))
             assert.strictEqual(await c.wo.execute('alive'), 'alive')
         })

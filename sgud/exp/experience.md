@@ -17,7 +17,7 @@
 
 - **engine.io 之 `'packet'` 早於型別分派**:engine.io 之 `Socket.onPacket`(伺服端)與 engine.io-client 之 `_onPacket` 先 `emit('packet')` 再 `switch (packet.type)` 分派;守門只呼叫 `close()` 不足以阻止**同一批**已解出之封包被分派.守門於監聽內把 `packet.type` 改為非 engine.io 型別(`'wcv-dropped'`),`switch` 即無對應分支而丟棄;同一連線首個不合包之後之全部包亦同改.
 - **ack 回呼之閉包持有訊息位元組**:socket.io 之 ack 回呼在對端未回 ack 時由傳輸層持有至斷線;回呼閉包若引用切片陣列,逾時/取消後之訊息位元組仍不可回收.送端結束時把切片參照設為 `null`;測試以 `v8.setFlagsFromString('--expose-gc')`＋`vm.runInNewContext('gc')`＋`WeakRef` 驗證(gc 三次、其間 `setImmediate`).
-- **eventemitter3 之 `once` 與 `this`**:wsemi `evem` 即 eventemitter3;`listeners(name)` 只回函數(失去 `once` 與 context),自行逐一呼叫時 `once` 監聽者不被移除、`this` 錯.改讀 `ee._events[prefix+name]`(物件或陣列,元素 `{fn, context, once}`;`EventEmitter.prefixed` 決定前綴),`once` 者以 `removeListener(name, fn, undefined, true)` 只移除 once 版本後再呼叫(`src/listeners.mjs`).
+- **eventemitter3 之 `once` 與 `this`**:wsemi `evem` 即 eventemitter3;`listeners(name)` 只回函數(失去 `once` 與 context),自行逐一呼叫時 `once` 監聽者不被移除、`this` 錯.改讀 `ee._events[prefix+name]`(物件或陣列,元素 `{fn, context, once}`;`EventEmitter.prefixed` 決定前綴),`once` 者以 `removeListener(name, fn, undefined, true)` 只移除 once 版本後再呼叫(當時之 `src/listeners.mjs`;2026-12-15 起該檔已移除,派發改由 `w-convercr` 經 wsemi `evEmit` 負責,見下節).
 - **getOptReader 之拋錯狀態**:getter 拋錯時 `rd.read` 回 `undefined`、`rd.status` 回 `'unreadable'`;判斷順序若先判 `v === undefined` 即把「給了而無效」當成未給.讀 `unreadable` 一律先判.
 - **片數上限與對端片長**:收端若以自己之 `chunkBytes` 算片數上限,片長較小之對端(如用戶端 16KiB、伺服器 64KiB 而 `maxMessageBytes`＝64KiB)之合法訊息被判 `message too large`;片數上限改以協定最小片長 16384 計.
 - **先紅後綠之取證與 afterEach 守門**:同檔一案之 afterEach(殘留計時器)失敗,mocha 即中止該檔其餘案;紅證據須以 `--grep`(或 `--invert`)逐案取.修正已先寫入者,以鏡像(複製 src/test 至暫存夾、逐項還原一處修正)跑單案取紅,不改工作樹.
@@ -34,3 +34,25 @@
 - **`connReconnect` 早於新握手**:Manager 之 `reconnect` 於傳輸重開即發,其後才呼叫 `auth`(取權杖)送 CONNECT;要斷言重連之握手內容,等下一個 `connOpen`.
 - **`disconnect(true)` 之測試用 websocket**:伺服器以 `socket.disconnect(true)` 收場而用戶端仍在輪詢時,engine.io 留下 30 秒之 `closeTimeout`,收尾之殘留計時器守門偶發轉紅.
 - **否定 ack 與斷線同批到達**:同一批到達時 socket.io 同步依序處理,`sendChunks` 之拒收碼經 Promise 非同步落定,斷線處理先落定該呼叫;測試不可斷言此時之代碼為 `ack` 之代碼.
+
+## 2026-12-15 改用共用核心 w-convercr(轉接層化)
+
+- **轉接層之界線**:傳輸只做「事件 → 核心入口」與「核心之 `conn` 函數 → 傳輸」兩個方向(規則帳本 T1、T2);其餘(分片、組裝、預算、握手政策、落定碼、監聽者隔離、診斷遮罩)一律不在轉接層寫第二份.opt 先交 `readSessionOpt(rd, side)`,再以同一個讀取器讀傳輸專屬之鍵,每鍵只讀一次.
+- **engine.io 關閉與核心 `onClose` 之順序**:websocket 之 `engine.close(true)` 同步關閉並使核心 `onClose` 先於其後之 `onViolation` 觸發,核心即不再計數.封包守門須先 `link.force = true`、連呼 `onViolation()` 至 `MAX_VIOLATIONS`,最後才關閉 engine;反過來寫則違規計數永遠到不了 3、`error('protocol error')` 不發.
+- **核心不收「對端之 hello」之 socket.io 對應**:socket.io 無獨立之客戶端 hello,而核心依對端 hello 之 `chunkBytes` 決定外送片長;不補則伺服端以自己之片長(預設 512KiB)外送,用戶端若設較小之 `chunkBytes`,以自己之上限驗收即拒收(`protocol error`).轉接層於握手 `auth` 另帶 `chunkBytes`(伺服端轉成 `conn.peerChunkBytes`),新對新、新伺服端對舊用戶端皆正常;舊伺服端(1.0.101)讀 `auth.authorization` 以外之鍵皆忽略,故新用戶端 + 較小 `chunkBytes` + 舊伺服端仍不通(核心之接收上限與外送片長未分離,轉接層無法補,已列入回饋).
+- **重連時序**:socket.io Manager 之 `reconnect` 於傳輸重開即發,早於伺服端之 `connection` 處理;測試不可於 `connReconnect` 當下斷言伺服端連線數,改等伺服端之第二次 `connChange`(以 promise 先掛好).
+- **握手被拒後 socket 已銷毀**:`connect_error('permission denied')` 之後該 socket 不再能重連;轉接層須主動 `onDenied()` 並停傳輸,而不是等 `reconnect_failed`.以 `verifyConn` 之呼叫次數驗「不再重試」,觀察窗 800 ms 內只有一次 `apiType:'connect'`.
+- **舊行為之細節以探測對拍,不憑推論;對拍出之差異另判是否該保留舊行為**:`reconnection:false` 下傳輸於會期中斷時,舊版不發 `error`、其後之呼叫只受自身逾時約束(`timeout:0` 則永不落定);轉接層初版加 `finish('disconnected', true)`,為與舊版一致而移除,複審時裁定舊行為本身是缺陷而加回(README〈Breaking changes〉#17).每個「看似合理之收尾」先以舊版同一腳本對拍,列出各呼叫之落定值與 `error` 次數,差異逐項寫明取捨,不以「與舊版相同」為唯一判準.
+- **依賴之缺口以條件略過之案待命,補齊後須移除略過**:核心 1.0.1 之診斷未帶細節,3 案 api-diag 曾以 `this.skip()` 待命;核心 1.0.2 補齊後移除略過而為完整斷言.不以測試或轉接層補第二份診斷邏輯.
+- **api 斷言之改寫須逐案寫依據**:本輪改斷言者皆為〈允許之行為改變〉(connClose 詞彙之改動屬「詞彙以 `ERR_CODES` 為準」之延伸)或經主控裁定者(README〈Breaking changes〉#8、#10、#17);不在清單內之紅燈先查轉接層(例:`connReconnect` 競態、握手 `auth` 缺 `chunkBytes`),不改測試.
+- **mutcheck 之範圍**:本輪 `src/` 全數改動行(1033 行)皆在變異範圍;api 測試之懸置問題同上節,先寫單元(`unit-guard`)與 `api-wiring` 針對轉接層入口,再以 `--bail` 跑.
+- **`stop()` 之同步閘門不可交給核心**:`wo.stop` 之 `ss.stopSessions()` 於微工作內才生效,同一同步堆疊內之 `stop(); pushAll()` 仍會送出;轉接層須自留 `stopping` 旗標於 `pushAll`/`pushTo` 先 reject `'disconnected'`(改前 `stop()` 返回時即不再送).用「同一同步堆疊」之案釘住(`api-wiring` 其餘入口).
+- **終態先於通知**:用戶端收 `'io server disconnect'` 時須先設 `ended`、`serverClosed` 再呼叫 `cs.onDisconnect`(監聽者可能於通知期間同步 `close()`,否則 `wo.close` 以 `'disconnected'` 改寫終態).
+- **測「伺服器消失」與「伺服器主動斷線」要分清**:測試夾具之 `rawSrv.close()` 用 `io.disconnectSockets(true)`,對端見 `'io server disconnect'`(伺服器主動斷線);要模擬伺服器整個不見(使 `reconnect_failed` 觸發)用 `rs.io.httpServer.close(); rs.io.engine.close()`.
+- **外審指出之「可存活改法」以接線案逐項釘住**:五項轉接層接線(`reconnect_failed` 之監聽、核心永久關閉後用戶端停止傳輸、`wcv:err` 之 `code` 判定、伺服端 `query`/`headers` 取自握手、`pathPolling` 實際生效)原先無案,mutcheck 前先補;修前紅以暫時還原 src 驗,事後以 `cmp` 對 `tmp/<案>/pre/*.final.mjs` 回驗 src 已復原.
+- **核心之同步 `onTrace` 重入**:核心 1.0.1 於 `startSend` 內同步發 `send-chunk` trace 而外送計數在其後才登記,監聽者於該事件內再 `pushTo` 可繞過外送上限;以重現腳本回饋核心,1.0.2 改為先登記再送.轉接層不自寫計數補丁.
+- **「拒絕」之碼變為永久關閉後,須重查全部發它之處**:握手被拒由「重試」改為「永久關閉」後,伺服器停止期間沿用同一個 `'permission denied'` 拒絕握手中之連線,用戶端即永久斷線而等不到重啟;以「停止期間才落定之 `verifyConn`(通過、不通過各一)＋同埠重啟後排隊之呼叫送達」釘住.原有之「伺服器停止」案於停止完成後才放行驗證,測不到此競態.
+- **測試收尾之等待條件**:案內已 `stop()` 之伺服器不再發 `connChange`,收尾等「連線數歸零」必等滿上限(每案 5 秒);改以 `stop` trace 判斷略過.
+- **核心收緊驗證後,測試自造之片段須合新規則**:核心 1.0.2 起多片訊息之非末片須達 16384 位元組,以 3 位元組佔住組裝之案(`partial expired`、`too many pending`、斷線後續接)改為完整片長;否則收到 `'protocol error'`,測的已不是原本之性質.續接之案兩片皆須為完整片長,第二片之拒收才證明是因不可續接.
+- **mutcheck 之結果判讀(2026-12-15,抽樣 60/325,killed 43、存活 17)**:轉接層之存活項只有兩類——①真缺口(2 項:傳輸專屬鍵之 debug 警告全文只釘了函數鍵,未釘 `url`/`pathPolling`/`ioSettings`/`host` 之預設描述;`finish(code, false)` 不得重發核心已發之 `error`,原斷言只用 `includes`,改為 `deepStrictEqual` 恰一次);②等價之防禦性程式(15 項:核心入口已明載「已永久關閉者無作用」故第 4 次 `onViolation` 無影響;核心 `onDisconnect` 對 `reason`/`code` 自行正規化;`socket.io-parser` 之 CONNECT 載荷必為物件;`socket.connected`/`ioc.connected` 於核心送出時必為真;`ioc` 初值已為 null 等).等價者以核心契約之條號推演為主,另以 `--custom` 之哨兵(計該分支被選定測試走到之次數)與成對移除補證.
+- **`--bail` 使 mutcheck 變成循序執行**:存活項每項約 190 秒(基準全套 `--no-parallel`),存活多時整輪可逾 80 分鐘;排程時預留,或先以 `--dry` 估變異數再定 `--max`.測試鎖與變異期間不得改 `src/` 與選定測試檔,補案寫在變異結束後,再以 `--rerun <舊輸出夾> --ids <id>` 只重跑存活者.

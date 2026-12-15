@@ -188,10 +188,10 @@ describe('api-diag', function() {
         let cl = pick(c.logs, 'listener threw')
         assert.ok(sv.length === 1 && sv[0].includes('deny'), JSON.stringify(sv))
         assert.ok(sl.length === 1 && sl[0].includes('boom'), JSON.stringify(sl))
-        assert.ok(cl.length === 1 && cl[0].includes('cli'), JSON.stringify(cl))
         for (let t of [...sv, ...sl, ...cl]) {
             assert.ok(!t.includes(TOKEN), t)
         }
+        assert.ok(cl.length === 1 && cl[0].includes('cli'), JSON.stringify(cl))
     })
 
     it('clientPush處理函數拋錯(含裸權杖) → 伺服器funLog細節遮罩', async function() {
@@ -204,9 +204,13 @@ describe('api-diag', function() {
         let c = tk.client(await openClient(s.url, { getToken: () => TOKEN }))
         await c.wo.push('d')
         await pe
-        let t = s.logs.filter((x) => x.label === 'listener threw' && x.detail !== undefined).map((x) => util.inspect(x.detail, { depth: 5 }))
+        let all = s.logs.filter((x) => x.label === 'listener threw')
+        assert.ok(all.length === 1, JSON.stringify(all))
+        let t = all.filter((x) => x.detail !== undefined).map((x) => util.inspect(x.detail, { depth: 5 }))
+        for (let x of t) {
+            assert.ok(!x.includes(TOKEN), x)
+        }
         assert.ok(t.length === 1 && t[0].includes('cp'), JSON.stringify(t))
-        assert.ok(!t[0].includes(TOKEN), t[0])
     })
 
     it('cbProgress拋錯 → 兩端funLog各記一次(cbProgress threw), 細節為該錯誤且經遮罩', async function() {
@@ -223,6 +227,12 @@ describe('api-diag', function() {
         let pick = (logs) => logs.filter((x) => x.label === 'cbProgress threw' && x.detail !== undefined).map((x) => util.inspect(x.detail, { depth: 5 }))
         let sp = pick(s.logs)
         let cp = pick(c.logs)
+        //各記一次(核心之makeProgress): 標籤計數不依細節
+        assert.strictEqual(s.logs.filter((x) => x.label === 'cbProgress threw').length, 1)
+        assert.strictEqual(c.logs.filter((x) => x.label === 'cbProgress threw').length, 1)
+        for (let x of [...sp, ...cp]) {
+            assert.ok(!x.includes('SECRET-s9') && !x.includes('SECRET-c9'), x)
+        }
         assert.ok(sp.length === 1 && sp[0].includes('cbs') && !sp[0].includes('SECRET-s9'), JSON.stringify(sp))
         assert.ok(cp.length === 1 && cp[0].includes('cbc') && !cp[0].includes('SECRET-c9'), JSON.stringify(cp))
     })

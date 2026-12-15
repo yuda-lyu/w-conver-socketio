@@ -1,7 +1,7 @@
 import assert from 'assert'
 import ioClient, { Socket } from 'socket.io-client'
 import { startServer, startRawServer, openClient, newClient, createTracker, waitEvent, waitConns, killConns } from './tools/harness.mjs'
-import { encodeEnvelope, splitBytes } from '../src/WConversiCore.mjs'
+import { encodeEnvelope, splitBytes } from 'w-convercr/src/WConvercr.mjs'
 
 
 //對應 4.2-2 hello、4.2-5 送出前提(不自動重送)、4.2-6 斷線清空、4.1 connOpen/connClose/connReconnect、N17、N25
@@ -75,9 +75,9 @@ describe('api-connection', function() {
     it('斷線後殘片清空, 他連線不可續接(修 中1、N12)', async function() {
         let s = tk.server(await startServer())
         s.wo.on('execute', (f, i, pm) => pm.resolve(f))
-        let enc = encodeEnvelope({ t: 'req', id: 'abcSPLICE', func: 'f', input: 'x'.repeat(100), authorization: '' })
-        let parts = splitBytes(enc.bytes, 64)
-        assert.ok(parts.length >= 2)
+        let enc = encodeEnvelope({ t: 'req', id: 'abcSPLICE', func: 'f', input: 'x'.repeat(40 * 1024), authorization: '' })
+        let parts = splitBytes(enc.bytes, 16 * 1024) //非末片須達最小片長(16384): 兩片皆為完整片長, 第二片之拒收才是因不可續接
+        assert.ok(parts.length >= 3)
         let a = await rawConnect(s.url)
         raws.push(async () => a.sock.close())
         let r0 = await rawSend(a.sock, { id: 'abcSPLICE', seq: 0, total: parts.length }, parts[0])
@@ -92,7 +92,7 @@ describe('api-connection', function() {
 
     //落定碼(4.2-5、4.3之表、4.6): 在途者(execute、push、排隊中者)一律disconnected;
     //'disconnected by server'只見於error事件(4.1)與其後之新呼叫(4.3之表; 不自動重連)
-    it('伺服器主動斷線(stop) → error(disconnected by server)＋connClose; 在途execute與push皆reject disconnected; 其後呼叫reject disconnected by server', async function() {
+    it('伺服器主動斷線(stop) → error(disconnected by server)＋connClose; 在途execute與push皆reject disconnected by server; 其後呼叫reject disconnected by server', async function() {
         let pushSeen
         let seen = new Promise((resolve) => {
             pushSeen = resolve
@@ -116,26 +116,26 @@ describe('api-connection', function() {
         let cl = waitEvent(c.wo, 'connClose')
         await s.wo.stop()
         let [reason] = await cl
-        assert.strictEqual(reason, 'io server disconnect')
-        assert.deepStrictEqual(await Promise.all([p, q]), ['disconnected', 'disconnected'])
+        assert.strictEqual(reason, 'disconnected by server') //改前'io server disconnect': connClose之reason改為w-convercr之ERR_CODES詞彙(允許之行為改變2)
+        assert.deepStrictEqual(await Promise.all([p, q]), ['disconnected by server', 'disconnected by server']) //改前['disconnected','disconnected'](允許之行為改變2)
         assert.deepStrictEqual(c.errors, ['disconnected by server'])
         await assert.rejects(c.wo.execute('x'), (e) => e === 'disconnected by server')
         await assert.rejects(c.wo.push('x'), (e) => e === 'disconnected by server')
     })
 
-    it('hello前伺服器主動斷線 → 排隊中之呼叫reject disconnected; error(disconnected by server); 其後呼叫reject disconnected by server', async function() {
+    it('hello前伺服器主動斷線 → 排隊中之呼叫reject disconnected by server; error(disconnected by server); 其後呼叫reject disconnected by server', async function() {
         let raw = await startRawServer((sock) => {
             sock.disconnect(true)
         })
         raws.push(raw.close)
         let c = tk.client(newClient(raw.url, { ioSettings: WS }))
         let ps = [c.wo.execute('f', 1), c.wo.push('p')].map((x) => x.then(() => 'resolved', (e) => e))
-        assert.deepStrictEqual(await Promise.all(ps), ['disconnected', 'disconnected'])
+        assert.deepStrictEqual(await Promise.all(ps), ['disconnected by server', 'disconnected by server']) //改前['disconnected','disconnected']: 排隊與其後之呼叫同一個終態原因(會期永久關閉於'disconnected by server'; README Breaking changes #10)
         assert.deepStrictEqual(c.errors, ['disconnected by server'])
         await assert.rejects(c.wo.execute('f', 2), (e) => e === 'disconnected by server')
     })
 
-    it('伺服器因協定違規累計3次斷線 → 在途reject disconnected; error(disconnected by server)(4.2-7)', async function() {
+    it('伺服器因協定違規累計3次斷線 → 在途reject disconnected by server; error(disconnected by server)(4.2-7)', async function() {
         let s = tk.server(await startServer())
         s.wo.on('execute', () => {})
         let c = tk.client(await openClient(s.url, { ioSettings: WS }))
@@ -151,15 +151,15 @@ describe('api-connection', function() {
             let cl = waitEvent(c.wo, 'connClose')
             let bad = ['a', 'b', 'c'].map((x) => c.wo.push(x).then(() => 'resolved', (e) => e))
             let [reason] = await cl
-            assert.strictEqual(reason, 'io server disconnect')
-            //被拒之片: 否定ack與斷線封包同批到達時, 斷線處理先於ack代碼之非同步落定, 故兩值皆可; 惟不得為disconnected by server
+            assert.strictEqual(reason, 'disconnected by server') //改前'io server disconnect'(connClose之reason改為ERR_CODES詞彙; 允許之行為改變2)
+            //被拒之片: 否定ack與斷線封包同批到達時, 斷線處理先於ack代碼之非同步落定, 故兩值皆可; 改前為'protocol error'或'disconnected', 現為'protocol error'或'disconnected by server'(在途於伺服器主動斷線時之落定值; 允許之行為改變2)
             let got = await Promise.all(bad)
-            assert.ok(got.every((v) => v === 'protocol error' || v === 'disconnected'), JSON.stringify(got))
+            assert.ok(got.every((v) => v === 'protocol error' || v === 'disconnected by server'), JSON.stringify(got))
         }
         finally {
             Socket.prototype.emit = ori
         }
-        assert.strictEqual(await p, 'disconnected')
+        assert.strictEqual(await p, 'disconnected by server') //改前'disconnected'(允許之行為改變2)
         assert.deepStrictEqual(c.errors, ['disconnected by server'])
         assert.deepStrictEqual(s.errors, ['protocol error'])
     })
@@ -177,7 +177,7 @@ describe('api-connection', function() {
         await st
         let ev = s.traces.evs.find((e) => e.type === 'stop')
         assert.ok(ev && ev.inflight >= 1)
-        assert.strictEqual(await pc, 'disconnected')
+        assert.strictEqual(await pc, 'disconnected by server') //改前'disconnected'(伺服器停止時客戶端在途之落定值; 允許之行為改變2)
     })
 
     it('hello前之呼叫排隊, 收到hello後送出', async function() {

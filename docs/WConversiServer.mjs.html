@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConversiClient.html">WConversiClient</a><ul class='methods'><li data-type='method'><a href="WConversiClient.html#.close">close</a></li><li data-type='method'><a href="WConversiClient.html#.execute">execute</a></li><li data-type='method'><a href="WConversiClient.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiClient.html#.push">push</a></li></ul></li><li><a href="WConversiServer.html">WConversiServer</a><ul class='methods'><li data-type='method'><a href="WConversiServer.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiServer.html#.pushAll">pushAll</a></li><li data-type='method'><a href="WConversiServer.html#.pushTo">pushTo</a></li><li data-type='method'><a href="WConversiServer.html#.stop">stop</a></li></ul></li></ul><h3>Global</h3><ul><li><a href="global.html#callListenerEntry">callListenerEntry</a></li><li><a href="global.html#getListenerEntries">getListenerEntries</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConversiClient.html">WConversiClient</a><ul class='methods'><li data-type='method'><a href="WConversiClient.html#.close">close</a></li><li data-type='method'><a href="WConversiClient.html#.execute">execute</a></li><li data-type='method'><a href="WConversiClient.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiClient.html#.push">push</a></li></ul></li><li><a href="WConversiServer.html">WConversiServer</a><ul class='methods'><li data-type='method'><a href="WConversiServer.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiServer.html#.pushAll">pushAll</a></li><li data-type='method'><a href="WConversiServer.html#.pushTo">pushTo</a></li><li data-type='method'><a href="WConversiServer.html#.stop">stop</a></li></ul></li></ul><h3>Global</h3><ul><li><a href="global.html#attachPacketGuard">attachPacketGuard</a></li></ul>
     
 </nav>
 
@@ -50,28 +50,23 @@ import https from 'https'
 import Hapi from '@hapi/hapi'
 import { Server as SocketIO } from 'socket.io'
 import Evem from 'wsemi/src/evem.mjs'
-import { getListenerEntries, callListenerEntry } from './listeners.mjs'
-import genID from 'wsemi/src/genID.mjs'
-import genPm from 'wsemi/src/genPm.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
-import getTrace from 'wsemi/src/getTrace.mjs'
 import getDiag from 'wsemi/src/getDiag.mjs'
-import maskDiagErr from 'wsemi/src/maskDiagErr.mjs'
-import { PROTOCOL_VERSION, authSecrets, encodeEnvelope, decodeEnvelope, createAssembler, sendChunks } from './WConversiCore.mjs'
-import checkPacket from './packetGuard.mjs'
+import { readSessionOpt, createServerSession } from 'w-convercr/src/WConvercr.mjs'
+import { MAX_VIOLATIONS, attachPacketGuard } from './packetGuard.mjs'
+
+
+//本檔為socket.io轉接層: 只負責傳輸(Hapi/HTTP、socket.io、握手、封包守門、停止時之拆除), 協定與會期(封套、分片、握手、請求與回覆、推送、取消、逾時、資源上限、
+//違規處置、監聽者隔離、診斷遮罩)一律由w-convercr之createServerSession負責; 規則帳本見sgud/rule/rulebook.md〈核心與傳輸之界線〉
 
 
 //TAG, 警告與診斷之前綴
 let TAG = 'w-conversi server'
 
 
-//KB/MB
+//KB
 let KB = 1024
-let MB = 1024 * KB
 
-
-//MAX_VIOLATIONS, 同一連線協定違規累計次數上限(達到即斷線, D2)
-let MAX_VIOLATIONS = 3
 
 //STOP_DRAIN_MS, stop時等各連線送完寫出緩衝並關閉之上限(逾時即強制關閉engine.io)
 let STOP_DRAIN_MS = 2000
@@ -79,20 +74,6 @@ let STOP_DRAIN_MS = 2000
 
 //mountedListeners, 已被本套件掛載之外部Hapi伺服器之listener(同一serverHapi須先stop才可再建構)
 let mountedListeners = new WeakSet()
-
-
-//isFun, 可呼叫之函數(排除async generator函數: 其呼叫只得AsyncGenerator而永遠得不到true; 讀取即拋錯者亦非函數)
-function isFun(v) {
-    try {
-        if (typeof v !== 'function') {
-            return false
-        }
-        return Object.prototype.toString.call(v) !== '[object AsyncGeneratorFunction]'
-    }
-    catch (err) {
-        return false
-    }
-}
 
 
 //HAPI_METHODS, Hapi伺服器(含plugin內之server)具備之方法
@@ -155,9 +136,19 @@ function parseCors(v, status) {
 }
 
 
+//closeEngine, 立即關閉engine.io連線(discard: 不等寫出緩衝排空); 拋錯不外洩
+function closeEngine(eng) {
+    try {
+        eng.close(true)
+    }
+    catch (err) {}
+}
+
+
 /**
  * 解析伺服器之opt(供WConversiServer與測試使用; 不改寫opt)
  *
+ * 同一個讀取器先交w-convercr之readSessionOpt(會期共用鍵), 再讀傳輸專屬之鍵(serverHapi、port、host、pathPolling、corsOrigins), 每鍵只讀一次.
  * 同步throw只限: 已移除之鍵(strSplitLength)給了值; opt非一般物件(陣列、數字等, 讀嚴格鍵serverHapi時); serverHapi給了而非Hapi伺服器或已被其他實例掛載.
  * 其餘鍵給了而無效時取預設(opt.debug為true時警告, 不含值); verifyConn給了而非函數、corsOrigins給了而無效者另列於errs(建構後以error事件通知).
  *
@@ -166,86 +157,34 @@ function parseCors(v, status) {
  * @returns {Object} 回傳解析結果
  */
 function parseOpt(opt) {
-
-    //已移除之鍵(V6): undefined、null通過, 其他值同步throw
     let rd = getOptReader(TAG, opt)
-    let vRemoved = rd.read('strSplitLength')
-    if (vRemoved !== undefined &amp;&amp; vRemoved !== null) {
-        throw new Error('invalid opt.strSplitLength: removed, use opt.chunkBytes')
-    }
+
+    //會期共用鍵(含已移除之鍵strSplitLength與verifyConn)
+    let po = readSessionOpt(rd, 'server')
 
     //serverHapi(嚴格; opt非一般物件時即拋 invalid opt: must be a readable object)
     let serverHapi = rd.strict('serverHapi', null, (v) => isHapiServer(v) &amp;&amp; !mountedListeners.has(v.listener), 'a Hapi server not mounted by another WConversiServer')
 
-    let errs = []
-
+    //傳輸專屬鍵
     let port = rd.int('port', 8080, { use: 'safe', min: 0, max: 65535 }, 'an integer from 0 to 65535')
     let host = rd('host', '127.0.0.1', (v) => typeof v === 'string' &amp;&amp; v !== '', 'a non-empty string', `'127.0.0.1'`)
     let pathPolling = rd('pathPolling', '/socket.io', (v) => typeof v === 'string' &amp;&amp; v.length > 1 &amp;&amp; v.charAt(0) === '/', 'a string starting with /', `'/socket.io'`)
 
-    //corsOrigins
+    //corsOrigins; 其錯誤訊息置於errs之首(核心於建構後之下一個微任務依序以error事件發出)
     let cr = parseCors(rd.read('corsOrigins'), rd.status('corsOrigins')) //getter拋錯者狀態為unreadable(給了而無效: 停用＋error), 不當成未給
+    let errs = [...po.errs]
     if (cr.err) {
         rd.warn('corsOrigins', 'an array of origin strings or false', 'CORS disabled')
-        errs.push(cr.err)
+        errs.unshift(cr.err)
     }
-
-    //verifyConn: 未給全部放行; 給了而非函數 → 全部拒絕＋error
-    let verifyConn = null
-    let verifyDenyAll = false
-    let vsStatus = rd.status('verifyConn')
-    if (vsStatus === 'given') {
-        let v = rd.read('verifyConn')
-        if (isFun(v)) {
-            verifyConn = v
-        }
-        else {
-            verifyDenyAll = true
-        }
-    }
-    else if (vsStatus === 'unreadable') {
-        verifyDenyAll = true
-    }
-    if (verifyDenyAll) {
-        rd.warn('verifyConn', 'a function', '')
-        errs.push('invalid verifyConn: must be a function, all connections will be denied')
-    }
-
-    let chunkBytes = rd.int('chunkBytes', 512 * KB, { use: 'safe', min: 16 * KB, max: 1 * MB }, 'an integer from 16384 to 1048576')
-    let maxMessageBytes = rd.int('maxMessageBytes', Math.max(100 * MB, chunkBytes), { use: 'safe', min: chunkBytes }, 'an integer not less than chunkBytes')
-    let maxPendingPerConn = rd.int('maxPendingPerConn', 16, { use: 'safe', min: 1, max: 256 }, 'an integer from 1 to 256')
-    let maxPendingBytesPerConn = rd.int('maxPendingBytesPerConn', maxMessageBytes, { use: 'safe', min: maxMessageBytes }, 'an integer not less than maxMessageBytes')
-    let maxPendingBytesTotal = rd.int('maxPendingBytesTotal', Math.min(Math.max(4 * maxMessageBytes, maxPendingBytesPerConn), Number.MAX_SAFE_INTEGER), { use: 'safe', min: maxPendingBytesPerConn }, 'an integer not less than maxPendingBytesPerConn')
-    let maxInflightPerConn = rd.int('maxInflightPerConn', 64, { use: 'safe', min: 1, max: 1024 }, 'an integer from 1 to 1024')
-    let window = rd.int('window', 4, { use: 'safe', min: 1, max: 16 }, 'an integer from 1 to 16')
-    let ackTimeoutMs = rd.int('ackTimeoutMs', 30000, { use: 'timer', min: 1000 }, 'an integer of milliseconds not less than 1000')
-    let partialTtlMs = rd.int('partialTtlMs', 60000, { use: 'timer', min: 1000 }, 'an integer of milliseconds not less than 1000')
-    let onTrace = rd('onTrace', null, isFun, 'a function', 'none')
-    let funLog = rd('funLog', null, isFun, 'a function', 'none')
-    let logDetail = rd('logDetail', false, (v) => typeof v === 'boolean', 'a boolean', 'false')
-    let debug = rd.debug
 
     return {
+        ...po,
         port,
         host,
         serverHapi,
         pathPolling,
         cors: cr.cors,
-        verifyConn,
-        verifyDenyAll,
-        chunkBytes,
-        maxMessageBytes,
-        maxPendingPerConn,
-        maxPendingBytesPerConn,
-        maxPendingBytesTotal,
-        maxInflightPerConn,
-        window,
-        ackTimeoutMs,
-        partialTtlMs,
-        onTrace,
-        funLog,
-        logDetail,
-        debug,
         errs,
     }
 }
@@ -256,9 +195,10 @@ function parseOpt(opt) {
  *
  * 身分驗證責任: 本套件不驗證token, 只於各關卡呼叫使用方注入之函數; 未注入時之預設為放行或無身分.
  * 使用方須自行完整驗證——verifyConn 驗連線與每則請求之token(含本系統使用者存在、啟用、部署方授權), 於握手(apiType='connect')與每則請求(apiType='execute'、'push')各呼叫一次, 回傳(或resolve)嚴格等於true才放行, 其他值、拋錯或reject一律拒絕(permission denied), token撤銷於下一則請求即生效;
- * 本套件不提供依token反查執行身分之關卡(getUserIdByToken)與表操作授權(authorizeExec); 處理函數之ctx不含token(execute之ctx為{ clientId, address }, clientPush之ctx為{ clientId, mode }),
+ * 未給verifyConn時全部連線與請求一律放行(須自行於上層控管存取); 本套件不提供依token反查執行身分之關卡(getUserIdByToken)與表操作授權(authorizeExec); 處理函數之ctx不含token(execute之ctx為{ clientId, address }, clientPush之ctx為{ clientId, address, mode }),
  * 需依身分授權之函數, 由使用方於請求之input內帶應用層token, 於execute、clientPush之處理函數內自行反查並同等完整驗證(不可只解碼或只查id), 含函數層級之角色或成員檢查.
  *
+ * 協定與會期(分片與組裝、握手、請求與回覆、推送、取消、逾時、資源上限、監聽者隔離、診斷遮罩)由w-convercr提供, 本類別只管理傳輸(Hapi/HTTP、socket.io、握手時之verifyConn、封包守門、停止).
  * 實測(2026-12-08, Node 24, 迴環; MiB/s): opt.window之吞吐於RTT≈0時對窗口不敏感(20MiB, 各窗口3次取中位數: w1 159.6、w4 133.3、w16 185.9), 於模擬RTT≈40ms(8MiB、chunk 512KiB, 各窗口1次)時隨窗口上升(w1 7.3、w4 25.3、w16 50.5);
  * 輪詢傳輸之單一POST上限為maxHttpBufferSize=ceil(chunkBytes/3)×4+65536(chunk 512KB為764588), 實測最大POST 699158位元組(餘裕65430).
  *
@@ -270,16 +210,16 @@ function parseOpt(opt) {
  * @param {String} [opt.pathPolling='/socket.io'] 輸入socket.io之路徑(以/開頭)，預設'/socket.io'
  * @param {Array|String|Boolean} [opt.corsOrigins] 輸入engine.io(握手與輪詢)之允許跨域網域，['*']為全部，網域陣列或單一字串為只允許列出者，false為停用；未給時不設(不回應CORS標頭)；給了而無效時停用並發一則error。給予serverHapi時同樣作用於本套件之engine.io。存取控制只由verifyConn負責(WebSocket不受CORS約束)
  * @param {Function} [opt.verifyConn] 輸入身分驗證函數(sync或async)，以({ apiType, authorization, query, headers, address })呼叫，apiType為'connect'(握手)、'execute'或'push'(每則請求)，回傳(或resolve)嚴格等於true才放行；未給全部放行；給了而非函數時全部拒絕並發一則error
- * @param {Integer} [opt.chunkBytes=524288] 輸入每片位元組數(16384～1048576)，與客戶端取較小者，預設512KB
+ * @param {Integer} [opt.chunkBytes=524288] 輸入每片位元組數(16384～1048576)，預設512KB
  * @param {Integer} [opt.maxMessageBytes=104857600] 輸入單一訊息位元組上限(≥chunkBytes)，預設100MB
  * @param {Integer} [opt.maxPendingPerConn=16] 輸入每連線組裝中訊息數上限(1～256)，預設16
  * @param {Integer} [opt.maxPendingBytesPerConn] 輸入每連線組裝中位元組上限(≥maxMessageBytes)，預設maxMessageBytes
  * @param {Integer} [opt.maxPendingBytesTotal] 輸入全部連線組裝中位元組上限(≥maxPendingBytesPerConn)，預設4×maxMessageBytes
- * @param {Integer} [opt.maxInflightPerConn=64] 輸入每連線處理中之execute數上限(1～1024)，預設64
+ * @param {Integer} [opt.maxInflightPerConn=64] 輸入每連線請求名額(1～1024)：處理中之execute與回覆外送中者合計，回覆全部片段獲ack才釋放；推送外送達此數時pushAll、pushTo以'server busy'落定，預設64
  * @param {Integer} [opt.window=4] 輸入送出時同時未ack之片數上限(1～16)，預設4
  * @param {Integer} [opt.ackTimeoutMs=30000] 輸入每片ack逾時毫秒數(≥1000)，預設30000
  * @param {Integer} [opt.partialTtlMs=60000] 輸入未組完訊息之存活毫秒數(≥1000)，預設60000
- * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，e為凍結之{ type, ... }，type為'send-chunk'、'ack'、'ack-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'reply-dropped'、'stop'，不含資料值
+ * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，e為凍結之{ type, ... }，type為'send-chunk'、'ack'、'ack-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'reply-dropped'、'verify-late'、'hello-timeout'、'stop'，不含資料值
  * @param {Function} [opt.funLog] 輸入診斷輸出函數(label, safe, detail)=>{}(wsemi getDiag)，給予時診斷只交給它
  * @param {Boolean} [opt.logDetail=false] 輸入console是否輸出遮罩後之細節，預設false
  * @param {Boolean} [opt.debug=false] 輸入opt無效時是否警告(不含值)，預設false
@@ -326,40 +266,16 @@ function WConversiServer(opt) {
     //wo
     let wo = new Evem()
 
-    //trace, diag
-    let trace = getTrace({ onTrace: po.onTrace })
+    //diag, 與核心共用(轉接層自身之診斷與核心之診斷走同一個輸出)
     let diag = getDiag({ logDetail: po.logDetail, funLog: po.funLog }, { safeKeys: ['apiType', 'code', 'count'] })
 
-    //diagAuth, 另以該請求之authorization(權杖)為秘密之diag(使用方之拋錯訊息含裸權杖時於細節亦遮罩)
-    function diagAuth(authorization) {
-        let ss = authSecrets(authorization)
-        return ss.length > 0 ? diag.with({ values: ss }) : diag
-    }
+    //ss, 會期層(協定、握手、派發、推送、違規處置、監聽者隔離); po.errs由核心於下一個微任務發出
+    let ss = createServerSession({ po, wo, diag })
 
-    //emitSafeD, 逐一呼叫當下之監聽者並各自隔離(evem之emit不攔截監聽者之拋錯; 保留once與this之語意); d為記錄監聽者拋錯之diag
-    function emitSafeD(d, name, ...args) {
-        for (let e of getListenerEntries(wo, name)) {
-            try {
-                callListenerEntry(wo, name, e, args)
-            }
-            catch (err) {
-                if (name !== 'error') {
-                    d('listener threw', { code: name }, () => err, 'error')
-                    emitError('listener threw')
-                }
-            }
-        }
-    }
-
-    //emitSafe, 同emitSafeD而以預設diag記錄
-    function emitSafe(name, ...args) {
-        emitSafeD(diag, name, ...args)
-    }
-
-    //emitError, error事件之msg一律為固定詞彙(不含遠端原值)
+    //emitError, 轉接層自身之error事件(固定詞彙)
     function emitError(msg, getDetail) {
         diag(msg, undefined, getDetail, 'error')
-        emitSafe('error', msg)
+        ss.emit('error', msg)
     }
 
     //server
@@ -398,386 +314,56 @@ function WConversiServer(opt) {
         added[k] = srv.rawListeners(k).filter((f) => before[k].indexOf(f) &lt; 0)
     }
 
-    //asm, 全部連線共用之組裝器(全域位元組上限)
-    let asm = createAssembler({
-        chunkBytes: po.chunkBytes,
-        maxMessageBytes: po.maxMessageBytes,
-        maxPendingPerConn: po.maxPendingPerConn,
-        maxPendingBytesPerConn: po.maxPendingBytesPerConn,
-        maxPendingBytesTotal: po.maxPendingBytesTotal,
-        partialTtlMs: po.partialTtlMs,
-        onExpire: (connKey, id) => {
-            let st = states.get(connKey)
-            if (st &amp;&amp; st.socket.connected) {
-                try {
-                    st.socket.emit('wcv:err', { id, code: 'partial expired' })
-                }
-                catch (err) {}
-            }
-        },
-        trace,
-    })
-
-    //states, 每連線狀態
-    let states = new Map()
+    //stopping, 停止中(stop()同步設定, 其後之握手一律拒、新連線一律斷開; 核心之stopSessions於stop本體內呼叫)
     let stopping = false
 
-    //connIds
-    function connIds() {
-        return [...states.keys()]
-    }
+    //links, engine.io連線 → { h, force }: h為核心之處理器(供封包守門計入核心之違規計數), force為true時核心之close改以立即關閉傳輸(discard)執行
+    let links = new WeakMap()
 
-    //checkConn, verifyConn之唯一出口: 嚴格true才放行, 拋錯或reject一律不通過
-    async function checkConn(inp) {
-        if (stopping) {
-            return false
-        }
-        if (po.verifyDenyAll) {
-            return false
-        }
-        if (po.verifyConn === null) {
-            return true
-        }
-        try {
-            let r = await po.verifyConn(inp)
-            return r === true
-        }
-        catch (err) {
-            diagAuth(inp.authorization)('verifyConn threw', { apiType: inp.apiType }, () => err, 'error')
-            return false
-        }
-    }
-
-    //handshake
+    //handshake: 核心之checkConn為verifyConn之唯一出口(嚴格true才放行)
     io.use((socket, next) => {
+        //refuse, 拒絕握手; 停止中者先中斷傳輸而不送permission denied(客戶端收到會永久關閉, 而伺服器重啟後應可重新連上): 傳輸已關者socket.io只清理該socket
+        let refuse = () => {
+            if (stopping) {
+                closeEngine(socket.conn)
+            }
+            next(new Error('permission denied'))
+        }
+        if (stopping) {
+            refuse() //stop()已呼叫而核心之stopSessions尚未執行(微任務之間): 握手一律拒
+            return
+        }
         let hs = socket.handshake || {}
         let auth = hs.auth || {}
         let authorization = typeof auth.authorization === 'string' ? auth.authorization : ''
-        checkConn({ apiType: 'connect', authorization, query: hs.query, headers: hs.headers, address: hs.address })
+        ss.checkConn({ apiType: 'connect', authorization, query: hs.query, headers: hs.headers, address: hs.address })
             .then((ok) => {
                 if (ok) {
                     next()
                 }
                 else {
-                    next(new Error('permission denied'))
+                    refuse()
                 }
             })
     })
 
-    //packet guard(engine.io 'packet' 早於 socket.io 解碼器)
-    //engine.io於發出packet事件後才依packet.type派送message(engine.io socket.js onPacket), 故不合格之封包改其型別使之不交給socket.io解碼器;
-    //其後同一連線之封包(含同一POST內之後續附件)一律同樣處理, 並以discard立即關閉傳輸(不等寫出緩衝排空)
-    io.engine.on('connection', (conn) => {
-        let bad = false
-        conn.on('packet', (packet) => {
-            if (!bad &amp;&amp; checkPacket(packet)) {
+    //packet guard: 不合格之封包使傳輸立即關閉(其後之封包不可解), 並依核心之規則計違規(與核心之片段違規共用同一個計數, 達上限者由核心發error並結束連線);
+    //須先計違規再關傳輸(傳輸先關則核心已收到onClose, 違規與error皆不再發); 核心之close於此時改為立即關閉傳輸(discard), 客戶端見transport close
+    io.engine.on('connection', (eng) => {
+        attachPacketGuard(eng, () => {
+            let link = links.get(eng)
+            if (link === undefined) {
+                closeEngine(eng)
+                emitError('protocol error') //握手階段(尚無核心連線): 轉接層自行通報
                 return
             }
-            try {
-                packet.type = 'wcv-dropped'
+            link.force = true
+            for (let i = 0; i &lt; MAX_VIOLATIONS; i++) {
+                link.h.onViolation()
             }
-            catch (err) {}
-            if (bad) {
-                return
-            }
-            bad = true
-            if (trace) {
-                trace('protocol-violation', { code: 'packet', count: MAX_VIOLATIONS })
-            }
-            emitError('protocol error')
-            try {
-                conn.close(true)
-            }
-            catch (err) {}
+            closeEngine(eng) //核心已結束連線者(違規累計前即已斷)無作用: 冪等
         })
     })
-
-    //sendTo, 對一個連線送出一則訊息之全部片段(回傳Promise)
-    function sendTo(st, id, bytes, onAck) {
-        return startSend(st, id, bytes, onAck).promise
-    }
-
-    //startSend, 同sendTo, 回傳{ promise, cancel }
-    function startSend(st, id, bytes, onAck) {
-        let h = sendChunks({
-            id,
-            bytes,
-            chunkBytes: po.chunkBytes, //客戶端以hello所告之chunkBytes收片
-            window: po.window,
-            ackTimeoutMs: po.ackTimeoutMs,
-            emit: (meta, chunk, ack) => {
-                if (!st.alive || !st.socket.connected) {
-                    return false
-                }
-                st.socket.emit('wcv:c', meta, chunk, ack)
-                return true
-            },
-            onAck,
-            trace,
-        })
-        st.sends.add(h)
-        h.promise.then(() => st.sends.delete(h), () => st.sends.delete(h))
-        return h
-    }
-
-    //makeProgress, cbProgress({ prog, p, m })之包裝: 拋錯只記一次診斷、不中斷
-    function makeProgress(cb, m) {
-        if (!isFun(cb)) {
-            return null
-        }
-        let warned = false
-        let last = -1
-        return (p, total) => {
-            let prog = total > 0 ? Math.floor(p / total * 100) : 100
-            if (prog &lt; last) {
-                return
-            }
-            last = prog
-            let warn = (err) => {
-                if (!warned) {
-                    warned = true
-                    diag('cbProgress threw', undefined, () => err, 'warn')
-                }
-            }
-            try {
-                let r = cb({ prog, p, m })
-                if (r &amp;&amp; typeof r.then === 'function') {
-                    r.then(null, warn) //非同步回呼之reject亦隔離(不成為未處理之rejection)
-                }
-            }
-            catch (err) {
-                warn(err)
-            }
-        }
-    }
-
-    //violate, 協定違規(超量拒收不計)
-    function violate(st, code) {
-        st.violations += 1
-        if (trace) {
-            trace('protocol-violation', { code, count: st.violations })
-        }
-        if (st.violations >= MAX_VIOLATIONS) {
-            emitError('protocol error')
-            try {
-                st.socket.disconnect(true)
-            }
-            catch (err) {}
-        }
-    }
-
-    //toRejectValue, pm.reject之值: 經maskDiagErr(以該請求之authorization為秘密), 不可序列化者為'handler error'
-    function toRejectValue(v, st, authorization) {
-        let secrets = authSecrets(authorization)
-        let m
-        try {
-            m = maskDiagErr(v, secrets)
-        }
-        catch (err) {
-            m = 'handler error'
-        }
-        //Symbol、函數於序列化時被省略(客戶端將收到undefined), 屬不可序列化
-        if (typeof m === 'symbol' || typeof m === 'function') {
-            m = 'handler error'
-        }
-        return m
-    }
-
-    //reply, 回覆execute結果(回覆封套一律新建)
-    function reply(st, id, rec, res) {
-        if (rec.done) {
-            return
-        }
-        rec.done = true
-        st.inflight.delete(id)
-        if (rec.cancelled || !st.alive || !st.socket.connected) {
-            if (trace) {
-                trace('reply-dropped', { id })
-            }
-            return
-        }
-        let env = { t: 'res', id, state: res.state }
-        if (res.state === 'success') {
-            env.output = res.output
-        }
-        else {
-            env.msg = res.msg
-        }
-        let enc = encodeEnvelope(env)
-        if (!enc.ok) {
-            if (res.state === 'success') {
-                emitError('invalid output: must be serializable')
-                enc = encodeEnvelope({ t: 'res', id, state: 'error', msg: 'invalid output: must be serializable' })
-            }
-            else {
-                enc = encodeEnvelope({ t: 'res', id, state: 'error', msg: 'handler error' })
-            }
-        }
-        if (enc.bytes.length > po.maxMessageBytes) {
-            enc = encodeEnvelope({ t: 'res', id, state: 'error', msg: 'message too large' })
-        }
-        let h = startSend(st, id, enc.bytes, null)
-        st.replies.set(id, h)
-        let done = () => {
-            if (st.replies.get(id) === h) {
-                st.replies.delete(id)
-            }
-        }
-        h.promise.then(done, done)
-    }
-
-    //dispatchExecute, 逐一呼叫當下之監聽者、各自隔離; pm以第一次落定為準
-    function dispatchExecute(st, env) {
-        let id = env.id
-        let rec = { done: false, cancelled: false }
-        st.inflight.set(id, rec)
-        let ls = getListenerEntries(wo, 'execute')
-        if (ls.length === 0) {
-            reply(st, id, rec, { state: 'error', msg: 'no handler' })
-            return
-        }
-        let pm = genPm()
-        let rs = pm.resolve
-        let rj = pm.reject
-        let settled = false
-        pm.resolve = (v) => {
-            if (!settled) {
-                settled = true
-                rs(v)
-            }
-        }
-        pm.reject = (v) => {
-            if (!settled) {
-                settled = true
-                rj(v)
-            }
-        }
-        pm.then(
-            (output) => reply(st, id, rec, { state: 'success', output }),
-            (v) => reply(st, id, rec, { state: 'error', msg: toRejectValue(v, st, env.authorization) })
-        )
-        let ctx = Object.freeze({ clientId: st.socket.id, address: st.address })
-        let threw = 0
-        for (let e of ls) {
-            try {
-                callListenerEntry(wo, 'execute', e, [env.func, env.input, pm, ctx])
-            }
-            catch (err) {
-                threw += 1
-                diagAuth(env.authorization)('listener threw', { code: 'execute' }, () => err, 'error')
-            }
-        }
-        if (threw > 0) {
-            emitSafe('error', 'listener threw')
-        }
-        if (threw === ls.length &amp;&amp; !settled) {
-            settled = true
-            reply(st, id, rec, { state: 'error', msg: 'handler error' })
-        }
-    }
-
-    //handleEnvelope
-    function handleEnvelope(st, env, ack, msgId) {
-        let hs = st.socket.handshake || {}
-        let authorization = typeof env.authorization === 'string' ? env.authorization : ''
-        if (env.t === 'req') {
-            if (typeof env.func !== 'string' || env.func === '') {
-                ack({ ok: false, code: 'invalid func: must be a non-empty string' })
-                return
-            }
-            if (st.inflight.has(env.id)) {
-                ack({ ok: false, code: 'protocol error' })
-                violate(st, 'protocol error')
-                return
-            }
-            if (st.inflight.size >= po.maxInflightPerConn) {
-                if (trace) {
-                    trace('over-budget', { scope: 'inflight' })
-                }
-                ack({ ok: false, code: 'too many pending' })
-                return
-            }
-            let hold = { done: false, cancelled: false }
-            st.inflight.set(env.id, hold) //驗證期間先占位(計入上限)
-            checkConn({ apiType: 'execute', authorization, query: hs.query, headers: hs.headers, address: st.address })
-                .then((ok) => {
-                    st.inflight.delete(env.id)
-                    if (!st.alive) {
-                        return
-                    }
-                    if (!ok) {
-                        ack({ ok: false, code: 'permission denied' })
-                        return
-                    }
-                    if (hold.cancelled) {
-                        ack({ ok: true })
-                        return
-                    }
-                    ack({ ok: true })
-                    dispatchExecute(st, env)
-                })
-            return
-        }
-        if (env.t === 'push') {
-            let mode = env.mode
-            if (mode !== 'broadcast' &amp;&amp; mode !== 'deliver') {
-                ack({ ok: false, code: 'protocol error' })
-                violate(st, 'protocol error')
-                return
-            }
-            if (st.inflight.has(env.id)) {
-                ack({ ok: false, code: 'protocol error' })
-                violate(st, 'protocol error')
-                return
-            }
-            if (st.inflight.size >= po.maxInflightPerConn) {
-                if (trace) {
-                    trace('over-budget', { scope: 'inflight' })
-                }
-                ack({ ok: false, code: 'too many pending' })
-                return
-            }
-            let hold = { done: false, cancelled: false, kind: 'push' }
-            st.inflight.set(env.id, hold) //驗證期間占位(計入上限; cancel可標記)
-            checkConn({ apiType: 'push', authorization, query: hs.query, headers: hs.headers, address: st.address })
-                .then((ok) => {
-                    st.inflight.delete(env.id)
-                    if (!st.alive) {
-                        return
-                    }
-                    if (!ok) {
-                        ack({ ok: false, code: 'permission denied' })
-                        return
-                    }
-                    if (hold.cancelled) {
-                        ack({ ok: true })
-                        return
-                    }
-                    emitSafeD(diagAuth(env.authorization), 'clientPush', env.data, Object.freeze({ clientId: st.socket.id, mode }))
-                    ack({ ok: true })
-                })
-            return
-        }
-        if (env.t === 'cancel') {
-            st.asm.drop(env.id)
-            let rec = st.inflight.get(env.id)
-            if (rec) {
-                rec.cancelled = true
-            }
-            let h = st.replies.get(env.id)
-            if (h) {
-                h.cancel('cancelled') //回覆傳送中者停止送出後續片
-                if (trace) {
-                    trace('reply-dropped', { id: env.id })
-                }
-            }
-            ack({ ok: true })
-            return
-        }
-        //res、err 不由客戶端送出
-        ack({ ok: false, code: 'protocol error' })
-        violate(st, 'protocol error')
-    }
 
     //connection
     io.on('connection', (socket) => {
@@ -789,119 +375,78 @@ function WConversiServer(opt) {
             return
         }
         let hs = socket.handshake || {}
-        let st = {
-            socket,
-            address: typeof hs.address === 'string' ? hs.address : '',
-            asm: asm.open(socket.id),
-            violations: 0,
-            inflight: new Map(),
-            sends: new Set(),
-            replies: new Map(), //id -> 傳送中之回覆(供cancel停止)
-            alive: true,
+        let eng = socket.conn
+
+        //conn, 核心所需之傳輸物件
+        //客戶端於握手auth告知之片長上限(socket.io無獨立之客戶端hello; 舊客戶端不送者為undefined, 核心視為未告知而用己方值; 值之合法性由核心驗證)
+        let peerChunkBytes = hs.auth !== null &amp;&amp; typeof hs.auth === 'object' ? hs.auth.chunkBytes : undefined
+
+        let conn = {
+            id: socket.id,
+            address: hs.address,
+            query: hs.query,
+            headers: hs.headers,
+            peerChunkBytes,
+            sendChunk: (meta, bytes, ackCb) => {
+                if (!socket.connected) {
+                    return false
+                }
+                socket.emit('wcv:c', meta, bytes, ackCb)
+                return true
+            },
+            sendControl: (obj) => {
+                if (obj.t === 'hello') {
+                    socket.emit('wcv:hello', { v: obj.v, chunkBytes: obj.chunkBytes, maxMessageBytes: obj.maxMessageBytes })
+                }
+                else if (obj.t === 'partial expired') {
+                    if (socket.connected) {
+                        socket.emit('wcv:err', { id: obj.id, code: 'partial expired' })
+                    }
+                }
+            },
+            close: () => {
+                if (link.force) {
+                    closeEngine(eng) //封包守門觸發: 傳輸已不可解, 立即關閉(不等寫出緩衝排空)
+                    return
+                }
+                socket.disconnect(true)
+            },
+            terminate: () => {
+                closeEngine(eng) //已交給傳輸之位元組無從收回(ack逾時): 異常中斷, 使對端重連
+            },
         }
-        states.set(socket.id, st)
+
+        //握手已於io.use完成(verifyConn), 核心直接送hello並發connChange
+        let link = { h: null, force: false }
+        let h = ss.attach(conn, { verified: true })
+        link.h = h
+        links.set(eng, link)
 
         socket.on('wcv:c', (meta, payload, ack) => {
-            if (typeof ack !== 'function') {
-                ack = () => {}
-                violate(st, 'protocol error')
-                return
-            }
-            let r = st.asm.push(meta, payload)
-            if (!r.ok) {
-                ack({ ok: false, code: r.code })
-                if (r.violation) {
-                    violate(st, r.code)
-                }
-                return
-            }
-            if (!r.done) {
-                ack({ ok: true })
-                return
-            }
-            let env = decodeEnvelope(r.bytes)
-            //封套id須與片段id相同(同一筆關聯id); cancel之封套id為其目標id, 不在此限
-            if (env === null || (env.t !== 'cancel' &amp;&amp; env.id !== meta.id)) {
-                ack({ ok: false, code: 'protocol error' })
-                violate(st, 'protocol error')
-                return
-            }
-            handleEnvelope(st, env, ack, meta.id)
+            h.onChunk(meta, payload, ack)
         })
-
         socket.on('disconnect', () => {
-            st.alive = false
-            states.delete(socket.id)
-            st.asm.clear()
-            for (let h of [...st.sends]) {
-                h.cancel('disconnected')
-            }
-            st.replies.clear()
-            for (let [id, rec] of st.inflight) {
-                rec.cancelled = true
-                if (!rec.done &amp;&amp; rec.kind !== 'push' &amp;&amp; trace) {
-                    trace('reply-dropped', { id })
-                }
-            }
-            st.inflight.clear()
-            if (!stopping) {
-                emitSafe('connChange', connIds())
-            }
+            h.onClose()
         })
-
-        socket.emit('wcv:hello', { v: PROTOCOL_VERSION, chunkBytes: po.chunkBytes, maxMessageBytes: po.maxMessageBytes })
-        emitSafe('connChange', connIds())
+        if (!socket.connected) {
+            h.onClose() //attach期間(監聽者於connChange內)已結束連線: 核心尚無處理器, 此處補通知
+        }
     })
 
-    //pushOne, 已編碼之訊息送一個連線
-    function encodePush(data, mode) {
-        let id = genID()
-        let enc = encodeEnvelope({ t: 'push', id, mode, data })
-        if (!enc.ok) {
-            emitError('invalid output: must be serializable')
-            return { err: 'invalid output: must be serializable' }
-        }
-        if (enc.bytes.length > po.maxMessageBytes) {
-            return { err: 'message too large' }
-        }
-        return { id, bytes: enc.bytes }
-    }
-
     /**
-     * 對當下已驗證之全部連線各送一次(資料只序列化一次)
+     * 對當下已通過握手之全部連線各送一次(資料只序列化一次)
      *
      * @memberof WConversiServer
      * @function pushAll
      * @param {*} data 輸入資料
      * @param {Function} [cbProgress] 輸入進度回調({ prog, p, m })，prog為0～100整數(依ack計)、p為已確認之位元組數(各連線合計)、m為'upload'
-     * @returns {Promise} 回傳Promise，resolve{ total, ok, failed }；資料不可序列化reject'invalid output: must be serializable'、過大reject'message too large'
+     * @returns {Promise} 回傳Promise，resolve{ total, ok, failed }(外送達maxInflightPerConn之連線計入failed)；資料不可序列化reject'invalid output: must be serializable'、過大reject'message too large'、停止中reject'disconnected'
      */
     wo.pushAll = function(data, cbProgress) {
         if (stopping) {
-            return Promise.reject('disconnected')
+            return Promise.reject('disconnected') //stop()同步設定stopping(同改前); 核心之stopSessions於微任務才生效, 同一同步堆疊內stop()之後之推送由此擋下
         }
-        let e = encodePush(data, 'broadcast')
-        if (e.err) {
-            return Promise.reject(e.err)
-        }
-        let sts = [...states.values()].filter((st) => st.alive &amp;&amp; st.socket.connected)
-        let total = sts.length
-        if (total === 0) {
-            return Promise.resolve({ total: 0, ok: 0, failed: 0 })
-        }
-        let prog = makeProgress(cbProgress, 'upload')
-        let acked = new Array(total).fill(0)
-        let all = e.bytes.length * total
-        let ps = sts.map((st, i) => sendTo(st, e.id, e.bytes, (p) => {
-            acked[i] = p
-            if (prog) {
-                prog(acked.reduce((a, x) => a + x, 0), all)
-            }
-        }))
-        return Promise.allSettled(ps).then((rs) => {
-            let ok = rs.filter((r) => r.status === 'fulfilled').length
-            return { total, ok, failed: total - ok }
-        })
+        return ss.pushAll(data, cbProgress)
     }
 
     /**
@@ -912,23 +457,14 @@ function WConversiServer(opt) {
      * @param {String} clientId 輸入連線id(connChange、execute之ctx.clientId)
      * @param {*} data 輸入資料
      * @param {Function} [cbProgress] 輸入進度回調({ prog, p, m })
-     * @returns {Promise} 回傳Promise，全部片段ack即resolve；連線不存在或途中斷線reject'disconnected'
+     * @returns {Promise} 回傳Promise，全部片段ack即resolve；連線不存在或途中斷線reject'disconnected'、外送達maxInflightPerConn reject'server busy'、ack逾時reject'timeout'
      */
     wo.pushTo = function(clientId, data, cbProgress) {
-        let st = states.get(clientId)
-        if (stopping || !st || !st.alive || !st.socket.connected) {
-            return Promise.reject('disconnected')
+        if (stopping) {
+            return Promise.reject('disconnected') //同pushAll
         }
-        let e = encodePush(data, 'deliver')
-        if (e.err) {
-            return Promise.reject(e.err)
-        }
-        let prog = makeProgress(cbProgress, 'upload')
-        return sendTo(st, e.id, e.bytes, prog).then(() => undefined)
+        return ss.pushTo(clientId, data, cbProgress)
     }
-
-    //pending, 建構期之錯誤(建構後以error事件通知, 使用端於new之後掛監聽即可收到)
-    let pending = po.errs.slice()
 
     /**
      * 啟動完成之Promise，恆resolve不reject：自建伺服器於Hapi start完成後resolve true，啟動失敗(含埠被占)resolve false並發error('listen failed')；給serverHapi時掛載完成即resolve true
@@ -936,9 +472,6 @@ function WConversiServer(opt) {
      * @memberof WConversiServer
      */
     wo.ready = Promise.resolve().then(async () => {
-        for (let m of pending) {
-            emitError(m)
-        }
         if (!selfBuilt) {
             return true
         }
@@ -952,7 +485,7 @@ function WConversiServer(opt) {
         if (stopping) {
             return false
         }
-        if (isFun(po.funLog)) {
+        if (typeof po.funLog === 'function') {
             try {
                 let r = po.funLog('listening', { port: server.info.port, host: po.host })
                 if (r &amp;&amp; typeof r.then === 'function') {
@@ -967,7 +500,7 @@ function WConversiServer(opt) {
     let stopPm = null
 
     /**
-     * 停止(恆resolve, 冪等): 握手一律拒 → 在途以disconnected落定、組裝與計時器清空 → 斷開全部連線 → 關閉engine.io → 自建者停止Hapi; 給serverHapi者只卸載本套件之監聽並還原掛載前之request監聽(外部Hapi照常服務其他路由)
+     * 停止(恆resolve, 冪等): 握手一律拒 → 核心結束全部會期(在途與外送中者落定、組裝與計時器清空) → 斷開全部連線 → 關閉engine.io → 自建者停止Hapi; 給serverHapi者只卸載本套件之監聽並還原掛載前之request監聽(外部Hapi照常服務其他路由)
      *
      * @memberof WConversiServer
      * @function stop
@@ -978,27 +511,9 @@ function WConversiServer(opt) {
             return stopPm
         }
         stopping = true
-        //本體延至微任務執行, 使stopPm先於任何觀察通知(含stop之trace)賦值: 其中再呼叫stop()得同一Promise
+        //本體延至微任務執行, 使stopPm先於任何觀察通知(含核心stopSessions之stop trace)賦值: 其中再呼叫stop()得同一Promise
         stopPm = Promise.resolve().then(async () => {
-            let n = 0
-            for (let st of states.values()) {
-                n += st.inflight.size + st.sends.size
-            }
-            if (trace) {
-                trace('stop', { inflight: n })
-            }
-            for (let st of [...states.values()]) {
-                st.alive = false
-                st.asm.clear()
-                for (let h of [...st.sends]) {
-                    h.cancel('disconnected')
-                }
-                st.replies.clear()
-                for (let rec of st.inflight.values()) {
-                    rec.cancelled = true
-                }
-                st.inflight.clear()
-            }
+            ss.stopSessions()
             //斷開全部連線: 先只送namespace之disconnect封包(不由伺服器關閉傳輸), 客戶端收到後(io server disconnect)自行關閉其engine連線;
             //等各連線關閉(至多STOP_DRAIN_MS)再強制關閉engine(discard). 若直接disconnectSockets(true)再engine.close():
             //①寫出緩衝中之資料片使disconnect封包未送達, 客戶端見transport close而對已停止之伺服器持續重連;
@@ -1046,7 +561,6 @@ function WConversiServer(opt) {
             catch (err) {
                 emitError('stop failed', () => err)
             }
-            states.clear()
             if (selfBuilt) {
                 await wo.ready
                 try {
@@ -1102,7 +616,7 @@ export default WConversiServer
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 15:10:01 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 15 2026 22:19:33 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

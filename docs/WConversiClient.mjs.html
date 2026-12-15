@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConversiClient.html">WConversiClient</a><ul class='methods'><li data-type='method'><a href="WConversiClient.html#.close">close</a></li><li data-type='method'><a href="WConversiClient.html#.execute">execute</a></li><li data-type='method'><a href="WConversiClient.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiClient.html#.push">push</a></li></ul></li><li><a href="WConversiServer.html">WConversiServer</a><ul class='methods'><li data-type='method'><a href="WConversiServer.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiServer.html#.pushAll">pushAll</a></li><li data-type='method'><a href="WConversiServer.html#.pushTo">pushTo</a></li><li data-type='method'><a href="WConversiServer.html#.stop">stop</a></li></ul></li></ul><h3>Global</h3><ul><li><a href="global.html#callListenerEntry">callListenerEntry</a></li><li><a href="global.html#getListenerEntries">getListenerEntries</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConversiClient.html">WConversiClient</a><ul class='methods'><li data-type='method'><a href="WConversiClient.html#.close">close</a></li><li data-type='method'><a href="WConversiClient.html#.execute">execute</a></li><li data-type='method'><a href="WConversiClient.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiClient.html#.push">push</a></li></ul></li><li><a href="WConversiServer.html">WConversiServer</a><ul class='methods'><li data-type='method'><a href="WConversiServer.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiServer.html#.pushAll">pushAll</a></li><li data-type='method'><a href="WConversiServer.html#.pushTo">pushTo</a></li><li data-type='method'><a href="WConversiServer.html#.stop">stop</a></li></ul></li></ul><h3>Global</h3><ul><li><a href="global.html#attachPacketGuard">attachPacketGuard</a></li></ul>
     
 </nav>
 
@@ -47,26 +47,19 @@
         <article>
             <pre class="prettyprint source linenums"><code>import SocketIOClient from 'socket.io-client'
 import Evem from 'wsemi/src/evem.mjs'
-import { getListenerEntries, callListenerEntry } from './listeners.mjs'
-import genID from 'wsemi/src/genID.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
-import getTrace from 'wsemi/src/getTrace.mjs'
 import getDiag from 'wsemi/src/getDiag.mjs'
-import { PROTOCOL_VERSION, ACK_CODES, authSecrets, encodeEnvelope, decodeEnvelope, createAssembler, sendChunks } from './WConversiCore.mjs'
-import checkPacket from './packetGuard.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
+import { readSessionOpt, createClientSession } from 'w-convercr/src/WConvercr.mjs'
+import { MAX_VIOLATIONS, attachPacketGuard } from './packetGuard.mjs'
+
+
+//本檔為socket.io轉接層: 只負責傳輸(socket.io-client之建立、握手時取權杖、重連、封包守門、關閉), 協定與會期(封套、分片、握手、呼叫、取消、逾時、資源上限、
+//違規處置、監聽者隔離、診斷遮罩)一律由w-convercr之createClientSession負責; 規則帳本見sgud/rule/rulebook.md〈核心與傳輸之界線〉
 
 
 //TAG, 警告與診斷之前綴
 let TAG = 'w-conversi client'
-
-
-//KB/MB
-let KB = 1024
-let MB = 1024 * KB
-
-
-//MAX_VIOLATIONS, 協定違規累計次數上限
-let MAX_VIOLATIONS = 3
 
 
 //IO_KEYS, ioSettings 之白名單(其餘由本套件管理或不支援, 給了忽略並警告)
@@ -75,52 +68,10 @@ let IO_TIMER_KEYS = ['timeout', 'reconnectionDelay', 'reconnectionDelayMax']
 let TIMER_MAX = 2147483647
 
 
-//isFun, 可呼叫之函數(排除async generator函數; 讀取即拋錯者亦非函數)
-function isFun(v) {
-    try {
-        if (typeof v !== 'function') {
-            return false
-        }
-        return Object.prototype.toString.call(v) !== '[object AsyncGeneratorFunction]'
-    }
-    catch (err) {
-        return false
-    }
-}
-
-
-//isPlain
-function isPlain(v) {
-    try {
-        if (v === null || typeof v !== 'object') {
-            return false
-        }
-        let p = Object.getPrototypeOf(v)
-        return p === Object.prototype || p === null
-    }
-    catch (err) {
-        return false
-    }
-}
-
-
-//isAbortSignal
-function isAbortSignal(v) {
-    try {
-        if (typeof AbortSignal === 'undefined' || !(v instanceof AbortSignal)) {
-            return false
-        }
-        return typeof v.aborted === 'boolean' //僅繼承原型之一般物件讀aborted即拋錯, 視為無效
-    }
-    catch (err) {
-        return false
-    }
-}
-
-
 /**
  * 解析客戶端之opt(供WConversiClient與測試使用; 不改寫opt)
  *
+ * 同一個讀取器先交w-convercr之readSessionOpt(會期共用鍵), 再讀傳輸專屬之鍵(url、pathPolling、ioSettings), 每鍵只讀一次.
  * 同步throw只限: 已移除之鍵(strSplitLength、token)給了值. 其餘鍵給了而無效時取預設(opt.debug為true時警告, 不含值).
  *
  * @memberof WConversiClient
@@ -130,24 +81,16 @@ function isAbortSignal(v) {
 function parseOpt(opt) {
     let rd = getOptReader(TAG, opt)
 
-    //已移除之鍵(V6)
-    let v1 = rd.read('strSplitLength')
-    if (v1 !== undefined &amp;&amp; v1 !== null) {
-        throw new Error('invalid opt.strSplitLength: removed, use opt.chunkBytes')
-    }
-    let v2 = rd.read('token')
-    if (v2 !== undefined &amp;&amp; v2 !== null) {
-        throw new Error('invalid opt.token: removed, use opt.getToken')
-    }
+    //會期共用鍵(含已移除之鍵strSplitLength、token與getToken、tokenType、timeout)
+    let po = readSessionOpt(rd, 'client')
 
+    //傳輸專屬鍵
     let url = rd('url', 'http://localhost:8080', (v) => typeof v === 'string' &amp;&amp; v !== '', 'a non-empty string', `'http://localhost:8080'`)
     let pathPolling = rd('pathPolling', '/socket.io', (v) => typeof v === 'string' &amp;&amp; v.length > 1 &amp;&amp; v.charAt(0) === '/', 'a string starting with /', `'/socket.io'`)
-    let getToken = rd('getToken', () => '', isFun, 'a function', 'none')
-    let tokenType = rd('tokenType', 'Bearer', (v) => typeof v === 'string', 'a string', `'Bearer'`)
 
     //ioSettings: 一般物件, 只取白名單鍵並複製
     let ioSettings = {}
-    let ios = rd('ioSettings', null, isPlain, 'a plain object', '{}')
+    let ios = rd('ioSettings', null, isPlainObj, 'a plain object', '{}')
     if (ios !== null) {
         let keys = []
         try {
@@ -163,7 +106,7 @@ function parseOpt(opt) {
                         rd.warn('ioSettings', `${k} as milliseconds from 0 to ${TIMER_MAX}`, 'ignored')
                         continue
                     }
-                    ioSettings[k] = Array.isArray(v) ? [...v] : (isPlain(v) ? { ...v } : v)
+                    ioSettings[k] = Array.isArray(v) ? [...v] : (isPlainObj(v) ? { ...v } : v)
                 }
                 catch (err) {
                     rd.warn('ioSettings', `a readable ${k}`, 'ignored')
@@ -175,36 +118,11 @@ function parseOpt(opt) {
         }
     }
 
-    let chunkBytes = rd.int('chunkBytes', 512 * KB, { use: 'safe', min: 16 * KB, max: 1 * MB }, 'an integer from 16384 to 1048576')
-    let maxMessageBytes = rd.int('maxMessageBytes', Math.max(100 * MB, chunkBytes), { use: 'safe', min: chunkBytes }, 'an integer not less than chunkBytes')
-    let maxPendingPerConn = rd.int('maxPendingPerConn', 16, { use: 'safe', min: 1, max: 256 }, 'an integer from 1 to 256')
-    let maxPendingBytesPerConn = rd.int('maxPendingBytesPerConn', maxMessageBytes, { use: 'safe', min: maxMessageBytes }, 'an integer not less than maxMessageBytes')
-    let window = rd.int('window', 4, { use: 'safe', min: 1, max: 16 }, 'an integer from 1 to 16')
-    let ackTimeoutMs = rd.int('ackTimeoutMs', 30000, { use: 'timer', min: 1000 }, 'an integer of milliseconds not less than 1000')
-    let partialTtlMs = rd.int('partialTtlMs', 60000, { use: 'timer', min: 1000 }, 'an integer of milliseconds not less than 1000')
-    let timeout = rd.int('timeout', 300000, { use: 'timer' }, 'an integer of milliseconds (0 for no limit)')
-    let onTrace = rd('onTrace', null, isFun, 'a function', 'none')
-    let funLog = rd('funLog', null, isFun, 'a function', 'none')
-    let logDetail = rd('logDetail', false, (v) => typeof v === 'boolean', 'a boolean', 'false')
-
     return {
+        ...po,
         url,
         pathPolling,
-        getToken,
-        tokenType,
         ioSettings,
-        chunkBytes,
-        maxMessageBytes,
-        maxPendingPerConn,
-        maxPendingBytesPerConn,
-        window,
-        ackTimeoutMs,
-        partialTtlMs,
-        timeout,
-        onTrace,
-        funLog,
-        logDetail,
-        debug: rd.debug,
     }
 }
 
@@ -214,19 +132,21 @@ function parseOpt(opt) {
  *
  * 身分: 每次(重)連線之握手與每則請求(execute、push)前呼叫opt.getToken, 以`${tokenType} ${token}`為authorization送出; 由伺服器之verifyConn判定(見WConversiServer).
  * 身分驗證責任: 本套件不驗證token, 只於各關卡呼叫使用方注入之函數; 驗證由伺服器端使用方完整負責(見WConversiServer).
+ * 握手被伺服器拒絕(permission denied)後本物件永久關閉且不再自動重試, 換權杖後須另建用戶端.
  *
  * Node.js請以src版引用(import WConversiClient from 'w-conversi/src/WConversiClient.mjs'); dist之w-conversi-client.umd.js為瀏覽器版.
+ * 協定與會期(分片與組裝、握手、呼叫、取消、逾時、資源上限、監聽者隔離、診斷遮罩)由w-convercr提供, 本類別只管理傳輸(socket.io-client、握手時取權杖、重連、封包守門).
  *
- * 斷線: 當下尚未落定之execute、push一律reject'disconnected'(傳輸中斷與伺服器主動斷線同; 不於重連後補送).
- * 伺服器主動斷線(stop、協定違規)時另發error('disconnected by server')且不再自動重連, 其後之呼叫reject'disconnected by server'.
+ * 斷線: 傳輸中斷時已送出任一片之execute、push reject'disconnected'(不於重連後補送), 尚在等候握手(伺服器hello)之呼叫跨重連保留至其自身逾時、signal或永久關閉.
+ * 伺服器主動斷線(stop、協定違規)時發error('disconnected by server')、不再自動重連, 在途、排隊與其後之呼叫皆reject'disconnected by server'.
  *
  * @class
  * @param {Object} [opt={}] 輸入設定物件，預設{}
  * @param {String} [opt.url='http://localhost:8080'] 輸入伺服器網址
  * @param {String} [opt.pathPolling='/socket.io'] 輸入socket.io之路徑(以/開頭)
  * @param {Function} [opt.getToken=()=>''] 輸入取得token之函數(sync或async)，拋錯或reject時該次呼叫reject'getToken failed'並發error
- * @param {String} [opt.tokenType='Bearer'] 輸入token類型字串
- * @param {Object} [opt.ioSettings={}] 輸入socket.io-client設定，只取transports、reconnection、reconnectionAttempts、reconnectionDelay、reconnectionDelayMax、randomizationFactor、timeout、extraHeaders、withCredentials(複製後交出)；auth、parser、path、forceNew、autoConnect由本套件管理，給了忽略
+ * @param {String} [opt.tokenType='Bearer'] 輸入token類型字串，空字串或只含空白者視為未給
+ * @param {Object} [opt.ioSettings={}] 輸入socket.io-client設定，只取transports、reconnection、reconnectionAttempts、reconnectionDelay、reconnectionDelayMax、randomizationFactor、timeout、extraHeaders、withCredentials(複製後交出)；auth、parser、path、forceNew、autoConnect由本套件管理，給了忽略；reconnection為false者於傳輸中斷即永久關閉(發error('disconnected')，其後之呼叫reject'disconnected'，須另建用戶端)
  * @param {Integer} [opt.chunkBytes=524288] 輸入每片位元組數(16384～1048576)，與伺服器取較小者
  * @param {Integer} [opt.maxMessageBytes=104857600] 輸入接收之單一訊息位元組上限
  * @param {Integer} [opt.maxPendingPerConn=16] 輸入接收中訊息數上限
@@ -235,11 +155,11 @@ function parseOpt(opt) {
  * @param {Integer} [opt.ackTimeoutMs=30000] 輸入每片ack逾時毫秒數(≥1000)；連線後此時間內未收到伺服器之hello(如連到1.x伺服器)即發error('protocol version mismatch')並關閉
  * @param {Integer} [opt.partialTtlMs=60000] 輸入未組完訊息之存活毫秒數(≥1000)
  * @param {Integer} [opt.timeout=300000] 輸入execute與push之閒置逾時毫秒數(收到ack或回覆片段即重新計時)，0為不限
- * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，type為'send-chunk'、'ack'、'ack-timeout'、'execute-timeout'、'partial-expired'、'protocol-violation'、'over-budget'，不含資料值
+ * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，type為'send-chunk'、'ack'、'ack-timeout'、'execute-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'hello-timeout'，不含資料值
  * @param {Function} [opt.funLog] 輸入診斷輸出函數(label, safe, detail)=>{}(wsemi getDiag)
  * @param {Boolean} [opt.logDetail=false] 輸入console是否輸出遮罩後之細節
  * @param {Boolean} [opt.debug=false] 輸入opt無效時是否警告(不含值)
- * @returns {Object} 回傳通訊物件wo(evem)，具execute()、push()、close()，事件connOpen、connClose、connReconnect、serverPush、error
+ * @returns {Object} 回傳通訊物件wo(evem)，具execute()、push()、close()，事件connOpen(握手完成、可呼叫時)、connClose、connReconnect、serverPush、error
  * @example
  *
  * import WConversiClient from 'w-conversi/src/WConversiClient.mjs'
@@ -276,47 +196,89 @@ function WConversiClient(opt) {
     //wo
     let wo = new Evem()
 
-    //trace, diag
-    let trace = getTrace({ onTrace: po.onTrace })
-    let authSec = [] //最近一次取得之權杖(authSecrets), 列為診斷細節之秘密
-    let diag = getDiag({ logDetail: po.logDetail, funLog: po.funLog }, { secrets: () => authSec })
+    //diag, 與核心共用(轉接層自身之診斷與核心之診斷走同一個輸出; 權杖之遮罩由核心於其細節加註)
+    let diag = getDiag({ logDetail: po.logDetail, funLog: po.funLog }, { safeKeys: ['apiType', 'code', 'count'] })
 
-    //emitSafe, 逐一呼叫監聽者並各自隔離(保留once與this之語意)
-    function emitSafe(name, ...args) {
-        for (let e of getListenerEntries(wo, name)) {
-            try {
-                callListenerEntry(wo, name, e, args)
-            }
-            catch (err) {
-                if (name !== 'error') {
-                    diag('listener threw', undefined, () => err, 'error')
-                    emitSafe('error', 'listener threw')
-                }
-            }
-        }
-    }
+    //cs, 會期層(協定、握手、呼叫、取消、逾時、違規處置、監聽者隔離)
+    let cs = createClientSession({ po, wo, diag })
 
-    //emitError, 固定詞彙
-    function emitError(msg, getDetail) {
-        diag(msg, undefined, getDetail, 'error')
-        emitSafe('error', msg)
+    //emitError, 轉接層自身之error事件(固定詞彙)
+    function emitError(msg) {
+        diag(msg, undefined, undefined, 'error')
+        cs.emit('error', msg)
     }
 
     //狀態
-    let closedCode = null //非null代表已關閉, 其後之呼叫以此值reject
-    let deniedCode = null //握手被拒
-    let hello = null //本次連線之hello
-    let helloTimer = null
-    let inConn = null //本次連線之接收組裝
-    let violations = 0
-    let calls = new Map() //id -> rec(execute與push)
-    let helloWaiters = new Set()
-
-    //asm, 接收組裝器(每次連線於收到hello後open)
-    let asm = null
-
-    //ioc
     let ioc = null
+    let cur = null //本次傳輸連線之物件(連上至中斷之間; 供封包守門判斷核心是否已有連線)
+    let ended = false //轉接層已知會期永久關閉(其後不再重發關閉類之error)
+    let serverClosed = false //伺服器主動斷線(io server disconnect): 終態為'disconnected by server', 通知期間內之close()亦保留之
+
+    //stopTransport, 停止傳輸(不再重連); 冪等, 拋錯不外洩
+    function stopTransport() {
+        if (ioc === null) {
+            return
+        }
+        try {
+            ioc.disconnect()
+        }
+        catch (err) {}
+    }
+
+    //dropTransport, 強制中斷目前之傳輸連線(不經socket.io之disconnect封包), 由socket.io依設定自動重連
+    function dropTransport() {
+        try {
+            let eng = ioc.io.engine
+            if (eng.transport &amp;&amp; typeof eng.transport.close === 'function') {
+                eng.transport.close() //立即觸發engine之close(transport close), 不等寫出緩衝排空
+            }
+            else {
+                eng.close()
+            }
+        }
+        catch (err) {}
+    }
+
+    //willReconnect, 傳輸結束後socket.io是否會自動重連(socket已被銷毀或停用重連者不會); 讀不到者視為會
+    function willReconnect() {
+        try {
+            return ioc.active &amp;&amp; ioc.io.reconnection() !== false
+        }
+        catch (err) {}
+        return true
+    }
+
+    //finish, 轉接層放棄傳輸: 會期以code永久關閉(在途、排隊與其後之呼叫以code落定)並停止傳輸
+    function finish(code, withError) {
+        let first = !ended
+        ended = true
+        cs.shutdown(code) //終態先於通知: 監聽者於error內同步close()者不改寫終態
+        stopTransport()
+        if (withError &amp;&amp; first) {
+            emitError(code)
+        }
+    }
+
+    //makeConn, 核心所需之傳輸物件(每次連上建一個)
+    function makeConn() {
+        return {
+            sendChunk: (meta, bytes, ackCb) => {
+                if (ioc === null || !ioc.connected) {
+                    return false
+                }
+                ioc.emit('wcv:c', meta, bytes, ackCb)
+                return true
+            },
+            close: () => {
+                ended = true //核心之永久關閉(使用端close、握手被拒、版本不合、違規累計)
+                stopTransport()
+            },
+            terminate: () => {
+                dropTransport() //已交給傳輸之位元組無從收回(ack逾時): 異常中斷, 由socket.io自動重連
+            },
+        }
+    }
+
     try {
         ioc = SocketIOClient(po.url, {
             ...po.ioSettings,
@@ -324,17 +286,15 @@ function WConversiClient(opt) {
             forceNew: true,
             autoConnect: true,
             auth: (cb) => {
-                Promise.resolve()
-                    .then(() => po.getToken())
-                    .then((tk) => {
-                        let authorization = `${po.tokenType} ${typeof tk === 'string' ? tk : ''}`
-                        authSec = authSecrets(authorization)
-                        cb({ authorization })
-                    }, (err) => {
-                        //不送握手(不以空authorization握手): 發error並關閉, 在途與等待hello者以getToken failed落定
-                        emitError('getToken failed', () => err)
-                        shutdown('getToken failed')
-                    })
+                //握手之auth: authorization(權杖)與chunkBytes(己方片長上限, 取自核心之cs.hello()): socket.io無獨立之客戶端hello, 伺服端依之以不超過己方上限之片長送出(核心之peerChunkBytes);
+                //1.x伺服器只讀authorization, 多出之chunkBytes被忽略(對舊伺服器無作用)
+                cs.getAuthorization().then(
+                    (authorization) => cb({ authorization, chunkBytes: cs.hello().chunkBytes }),
+                    () => {
+                        //不送握手(不以空authorization握手): error已由核心發出, 永久關閉
+                        finish('getToken failed', false)
+                    }
+                )
             },
         })
     }
@@ -342,229 +302,46 @@ function WConversiClient(opt) {
         ioc = null
     }
 
-    //rejectAll, 在途與等待hello者全部以code落定
-    function rejectAll(code) {
-        for (let rec of [...calls.values()]) {
-            rec.settle(false, code)
-        }
-        for (let w of [...helloWaiters]) {
-            w.reject(code)
-        }
-        helloWaiters.clear()
-    }
-
-    //resetConn, 本次連線之狀態清空
-    function resetConn() {
-        hello = null
-        violations = 0
-        if (helloTimer !== null) {
-            clearTimeout(helloTimer)
-            helloTimer = null
-        }
-        if (inConn !== null) {
-            inConn.clear()
-            inConn = null
-        }
-    }
-
-    //shutdown, 關閉(不再重連)
-    function shutdown(code) {
-        if (closedCode === null) {
-            closedCode = code
-        }
-        resetConn()
-        rejectAll(code)
-        if (ioc) {
-            try {
-                ioc.disconnect()
-            }
-            catch (err) {}
-        }
-    }
-
-    //violate
-    function violate(code) {
-        violations += 1
-        if (trace) {
-            trace('protocol-violation', { code, count: violations })
-        }
-        if (violations >= MAX_VIOLATIONS) {
-            emitError('protocol error')
-            shutdown('protocol error')
-        }
-    }
-
-    //protocolMismatch
-    function protocolMismatch() {
-        emitError('protocol version mismatch')
-        shutdown('protocol version mismatch')
-    }
-
     if (ioc === null) {
-        closedCode = 'disconnected'
+        ended = true
+        cs.shutdown('disconnected')
         Promise.resolve().then(() => emitError('disconnected'))
     }
     else {
 
         //engine封包守門(每次engine開啟時掛上): engine.io-client於發出packet事件後才依packet.type派送message,
-        //不合格之封包(與其後之封包)改其型別使之不交給socket.io解碼器
+        //不合格之封包(與其後之封包)改其型別使之不交給socket.io解碼器; 違規依核心之規則計入同一個計數並結束會期
         ioc.io.on('open', () => {
-            let eng = ioc.io.engine
-            if (eng &amp;&amp; typeof eng.on === 'function') {
-                let bad = false
-                eng.on('packet', (packet) => {
-                    if (!bad &amp;&amp; checkPacket(packet)) {
-                        return
+            attachPacketGuard(ioc.io.engine, () => {
+                if (cur !== null) {
+                    for (let i = 0; i &lt; MAX_VIOLATIONS; i++) {
+                        cs.onViolation()
                     }
-                    try {
-                        packet.type = 'wcv-dropped'
-                    }
-                    catch (err) {}
-                    if (bad) {
-                        return
-                    }
-                    bad = true
-                    if (trace) {
-                        trace('protocol-violation', { code: 'packet', count: MAX_VIOLATIONS })
-                    }
-                    emitError('protocol error')
-                    shutdown('protocol error')
-                })
-            }
+                }
+                else {
+                    finish('protocol error', true) //尚無核心連線(連上前): 轉接層自行通報並關閉
+                }
+            })
         })
 
         ioc.on('connect', () => {
-            resetConn()
-            helloTimer = setTimeout(() => {
-                helloTimer = null
-                if (hello === null &amp;&amp; closedCode === null) {
-                    protocolMismatch()
-                }
-            }, po.ackTimeoutMs)
-            emitSafe('connOpen')
+            cur = makeConn()
+            cs.onConnect(cur) //hello由伺服器於握手通過後送出(伺服端hello、權杖已於握手之auth送出, 無須另送客戶端hello)
         })
 
         ioc.on('wcv:hello', (h) => {
-            if (hello !== null || closedCode !== null) {
-                return
-            }
-            let ok = isPlain(h) &amp;&amp; h.v === PROTOCOL_VERSION &amp;&amp;
-                Number.isSafeInteger(h.chunkBytes) &amp;&amp; h.chunkBytes >= 1 &amp;&amp; h.chunkBytes &lt;= 1 * MB &amp;&amp;
-                Number.isSafeInteger(h.maxMessageBytes) &amp;&amp; h.maxMessageBytes >= h.chunkBytes
-            if (!ok) {
-                protocolMismatch()
-                return
-            }
-            if (helloTimer !== null) {
-                clearTimeout(helloTimer)
-                helloTimer = null
-            }
-            hello = { chunkBytes: h.chunkBytes, maxMessageBytes: h.maxMessageBytes }
-            asm = createAssembler({
-                chunkBytes: hello.chunkBytes,
-                maxMessageBytes: po.maxMessageBytes,
-                maxPendingPerConn: po.maxPendingPerConn,
-                maxPendingBytesPerConn: po.maxPendingBytesPerConn,
-                partialTtlMs: po.partialTtlMs,
-                onExpire: (k, id) => {
-                    let rec = calls.get(id)
-                    if (rec) {
-                        rec.settle(false, 'partial expired')
-                    }
-                },
-                trace,
-            })
-            inConn = asm.open('server')
-            for (let w of [...helloWaiters]) {
-                w.resolve()
-            }
-            helloWaiters.clear()
+            cs.onHello(h)
         })
 
         ioc.on('wcv:c', (meta, payload, ack) => {
-            if (typeof ack !== 'function') {
-                violate('protocol error') //每片須帶ack(與伺服器端同)
-                return
-            }
-            if (inConn === null) {
-                ack({ ok: false, code: 'protocol error' })
-                violate('protocol error')
-                return
-            }
-            let r = inConn.push(meta, payload)
-            if (!r.ok) {
-                ack({ ok: false, code: r.code })
-                //回覆被拒收(過大、超量、畸形)者回覆不會送達: 該execute以拒收碼落定(不等閒置逾時)
-                let rec0 = isPlain(meta) &amp;&amp; typeof meta.id === 'string' ? calls.get(meta.id) : undefined
-                if (rec0 &amp;&amp; rec0.kind === 'execute') {
-                    rec0.settle(false, r.code)
-                }
-                //伺服器不知客戶端之maxMessageBytes, 回覆過大屬容量差異而非協定違規
-                if (r.violation &amp;&amp; r.code !== 'message too large') {
-                    violate(r.code)
-                }
-                return
-            }
-            //回覆片段: 閒置計時重設、下載進度(末片於封套解碼成功後才報)
-            let rec = calls.get(meta.id)
-            let isExec = rec !== undefined &amp;&amp; rec.kind === 'execute'
-            if (isExec) {
-                rec.recvBytes += (payload &amp;&amp; payload.byteLength) || 0
-                rec.activity()
-            }
-            if (!r.done) {
-                if (isExec) {
-                    rec.progress(meta.seq + 1, meta.total, rec.recvBytes)
-                }
-                ack({ ok: true })
-                return
-            }
-            let env = decodeEnvelope(r.bytes)
-            //伺服器只送res、push、err, 且封套id須與片段id相同(同一筆關聯id); 不合者先回拒絕再記違規
-            if (env === null || (env.t !== 'res' &amp;&amp; env.t !== 'push' &amp;&amp; env.t !== 'err') || env.id !== meta.id) {
-                ack({ ok: false, code: 'protocol error' })
-                if (isExec) {
-                    rec.settle(false, 'protocol error')
-                }
-                violate('protocol error')
-                return
-            }
-            if (isExec) {
-                rec.progress(meta.seq + 1, meta.total, rec.recvBytes)
-            }
-            ack({ ok: true })
-            if (env.t === 'res' || env.t === 'err') {
-                let rc = calls.get(env.id)
-                if (!rc || rc.kind !== 'execute') {
-                    return //未知id之回覆: 靜默丟棄(非違規)
-                }
-                if (env.t === 'err') {
-                    rc.settle(false, ACK_CODES.indexOf(env.code) >= 0 ? env.code : 'protocol error')
-                }
-                else if (env.state === 'success') {
-                    rc.settle(true, env.output)
-                }
-                else if (env.state === 'error') {
-                    rc.settle(false, env.msg)
-                }
-                else {
-                    rc.settle(false, 'protocol error')
-                    violate('protocol error')
-                }
-                return
-            }
-            let mode = env.mode === 'broadcast' || env.mode === 'deliver' ? env.mode : 'deliver'
-            emitSafe('serverPush', env.data, Object.freeze({ mode }))
+            cs.onChunk(meta, payload, ack)
         })
 
         ioc.on('wcv:err', (e) => {
-            if (!isPlain(e) || typeof e.id !== 'string') {
+            if (!isPlainObj(e) || typeof e.id !== 'string' || e.code !== 'partial expired') {
                 return
             }
-            let rec = calls.get(e.id)
-            if (rec &amp;&amp; e.code === 'partial expired') {
-                rec.settle(false, 'partial expired')
-            }
+            cs.onPartialExpired(e.id)
         })
 
         ioc.on('disconnect', (reason) => {
@@ -573,22 +350,21 @@ function WConversiClient(opt) {
                 ioc.sendBuffer = ioc.sendBuffer.filter((p) => !(p &amp;&amp; Array.isArray(p.data) &amp;&amp; typeof p.data[0] === 'string' &amp;&amp; p.data[0].indexOf('wcv:') === 0))
             }
             catch (err) {}
-            resetConn()
+            cur = null
             if (reason === 'io server disconnect') {
-                //伺服器主動斷線(stop、協定違規): socket.io不自動重連. 在途者(含等待hello者)與傳輸中斷同以disconnected落定;
-                //'disconnected by server'只用於error事件與其後之新呼叫
-                if (closedCode === null) {
-                    closedCode = 'disconnected by server'
-                }
-                rejectAll('disconnected')
-                emitError('disconnected by server')
+                //伺服器主動斷線(stop、協定違規): socket.io不自動重連, 會期永久關閉
+                //終態於通知觀察者(error、connClose)之前確立: 監聽者於通知內同步呼叫close()時, 終態仍為'disconnected by server'(同改前)
+                ended = true
+                serverClosed = true
+                cs.onDisconnect({ reason: 'disconnected by server', code: 'disconnected by server' })
+                cs.shutdown('disconnected by server')
+                stopTransport()
+                return
             }
-            else {
-                for (let rec of [...calls.values()]) {
-                    rec.settle(false, closedCode !== null ? closedCode : 'disconnected')
-                }
+            cs.onDisconnect({ reason: 'disconnected', code: 'disconnected' }) //傳輸中斷(暫時): 在途reject disconnected, 排隊者(尚無hello)依核心政策保留至重連後送出(改前reject disconnected; 見README Breaking changes #9與帳本T4)
+            if (!ended &amp;&amp; !willReconnect()) {
+                finish('disconnected', true) //不會重連: 視為終止, 否則排隊者與其後之呼叫會懸置至閒置逾時(timeout為0則永久)
             }
-            emitSafe('connClose', String(reason))
         })
 
         ioc.on('connect_error', (err) => {
@@ -598,297 +374,28 @@ function WConversiClient(opt) {
             }
             catch (e) {}
             if (m === 'permission denied') {
-                deniedCode = 'permission denied'
-                emitError('permission denied')
-                rejectAll('permission denied')
+                //握手被拒: 會期永久關閉(不再重試), 換權杖須另建用戶端
+                ended = true
+                cs.onDenied()
+                stopTransport()
                 return
             }
-            //不再自動重試者(socket已被銷毀, 或停用重連): 視為終止, 否則等待hello之呼叫會懸置至閒置逾時(timeout為0則永久)
-            let terminal = false
-            try {
-                terminal = !ioc.active || ioc.io.reconnection() === false
-            }
-            catch (e) {}
-            if (terminal &amp;&amp; closedCode === null) {
-                emitError('disconnected')
-                shutdown('disconnected')
+            //不再自動重試者: 視為終止, 否則等待握手之呼叫會懸置至閒置逾時(timeout為0則永久)
+            if (!ended &amp;&amp; !willReconnect()) {
+                finish('disconnected', true)
             }
         })
 
         ioc.io.on('reconnect', () => {
-            emitSafe('connReconnect')
+            cs.emit('connReconnect')
         })
 
         ioc.io.on('reconnect_failed', () => {
-            emitError('disconnected')
-            shutdown('disconnected')
+            if (!ended) {
+                finish('disconnected', true)
+            }
         })
 
-    }
-
-    //waitHello, 回傳{ promise, cancel }: 呼叫落定(中止、逾時)時以cancel移除其等待者(不留至hello或關閉)
-    function waitHello() {
-        if (hello !== null) {
-            return { promise: Promise.resolve(), cancel: () => {} }
-        }
-        let w = null
-        let promise = new Promise((resolve, reject) => {
-            w = { resolve, reject }
-            helloWaiters.add(w)
-        })
-        return { promise, cancel: () => helloWaiters.delete(w) }
-    }
-
-    //readSignal, 第4參數之signal: 未給可, 給了須為AbortSignal
-    function readSignal(ropt) {
-        if (ropt === undefined || ropt === null) {
-            return { ok: true, signal: null }
-        }
-        let s
-        try {
-            s = ropt.signal
-        }
-        catch (err) {
-            return { ok: false }
-        }
-        if (s === undefined || s === null) {
-            return { ok: true, signal: null }
-        }
-        if (!isAbortSignal(s)) {
-            return { ok: false }
-        }
-        return { ok: true, signal: s }
-    }
-
-    //makeProgress
-    function makeProgress(cb) {
-        if (!isFun(cb)) {
-            return () => {}
-        }
-        let warned = false
-        let last = { upload: -1, download: -1 }
-        return (m, prog, p) => {
-            if (prog &lt; last[m]) {
-                return
-            }
-            last[m] = prog
-            let warn = (err) => {
-                if (!warned) {
-                    warned = true
-                    diag('cbProgress threw', undefined, () => err, 'warn')
-                }
-            }
-            try {
-                let r = cb({ prog, p, m })
-                if (r &amp;&amp; typeof r.then === 'function') {
-                    r.then(null, warn) //非同步回呼之reject亦隔離(不成為未處理之rejection)
-                }
-            }
-            catch (err) {
-                warn(err)
-            }
-        }
-    }
-
-    //call, execute與push之共用流程
-    function call(kind, buildEnv, cbProgress, ropt) {
-        return new Promise((resolve, reject) => {
-            let sg = readSignal(ropt)
-            if (!sg.ok) {
-                emitError('invalid opt.signal: must be an AbortSignal')
-                reject('invalid opt.signal: must be an AbortSignal')
-                return
-            }
-            let signal = sg.signal
-            if (signal !== null &amp;&amp; signal.aborted) {
-                reject(signal.reason)
-                return
-            }
-            if (closedCode !== null) {
-                reject(closedCode)
-                return
-            }
-            if (deniedCode !== null) {
-                reject(deniedCode)
-                return
-            }
-
-            let id = genID()
-            let done = false
-            let idle = null
-            let sender = null
-            let sent = false
-            let prog = makeProgress(cbProgress)
-            let onAbort = null
-            let wh = null
-
-            let rec = {
-                kind,
-                recvBytes: 0,
-                settle: (ok, v) => {
-                    if (done) {
-                        return
-                    }
-                    done = true
-                    calls.delete(id)
-                    if (wh !== null) {
-                        wh.cancel()
-                    }
-                    if (inConn !== null &amp;&amp; inConn.has(id)) {
-                        inConn.drop(id) //組裝中之回覆片段丟棄(其後之片回拒收碼、不計違規)
-                    }
-                    if (idle !== null) {
-                        clearTimeout(idle)
-                        idle = null
-                    }
-                    if (signal !== null &amp;&amp; onAbort !== null) {
-                        try {
-                            signal.removeEventListener('abort', onAbort)
-                        }
-                        catch (err) {}
-                    }
-                    if (sender !== null) {
-                        sender.cancel('done')
-                    }
-                    if (ok) {
-                        resolve(v)
-                    }
-                    else {
-                        reject(v)
-                    }
-                },
-                activity: () => {
-                    if (done || po.timeout &lt;= 0) {
-                        return
-                    }
-                    if (idle !== null) {
-                        clearTimeout(idle)
-                    }
-                    idle = setTimeout(() => {
-                        idle = null
-                        if (done) {
-                            return
-                        }
-                        if (trace) {
-                            trace('execute-timeout', { id })
-                        }
-                        if (sent) {
-                            sendCancel(id)
-                        }
-                        rec.settle(false, 'timeout')
-                    }, po.timeout)
-                },
-                progress: (seq, total, p) => {
-                    prog('download', Math.floor(seq / total * 100), p)
-                },
-            }
-            calls.set(id, rec)
-            rec.activity()
-
-            if (signal !== null) {
-                onAbort = () => {
-                    if (sent) {
-                        sendCancel(id)
-                    }
-                    rec.settle(false, signal.reason)
-                }
-                signal.addEventListener('abort', onAbort, { once: true })
-            }
-
-            wh = waitHello()
-            wh.promise
-                .then(() => {
-                    if (done) {
-                        return null
-                    }
-                    return Promise.resolve()
-                        .then(() => po.getToken())
-                        .then((tk) => ({ failed: false, tk }), (err) => ({ failed: true, err })) //拒絕值可為undefined, 以旗標判
-                })
-                .then((r) => {
-                    if (done || r === null) {
-                        return
-                    }
-                    if (r.failed) {
-                        emitError('getToken failed', () => r.err)
-                        rec.settle(false, 'getToken failed')
-                        return
-                    }
-                    let authorization = `${po.tokenType} ${typeof r.tk === 'string' ? r.tk : ''}`
-                    authSec = authSecrets(authorization)
-                    let enc = encodeEnvelope(buildEnv(id, authorization))
-                    if (!enc.ok) {
-                        rec.settle(false, 'invalid input: must be serializable')
-                        return
-                    }
-                    if (hello === null || !ioc || !ioc.connected) {
-                        rec.settle(false, 'disconnected')
-                        return
-                    }
-                    if (enc.bytes.length > hello.maxMessageBytes) {
-                        rec.settle(false, 'message too large')
-                        return
-                    }
-                    sent = true
-                    sender = sendChunks({
-                        id,
-                        bytes: enc.bytes,
-                        chunkBytes: Math.min(po.chunkBytes, hello.chunkBytes),
-                        window: po.window,
-                        ackTimeoutMs: po.ackTimeoutMs,
-                        emit: (meta, chunk, ack) => {
-                            if (!ioc.connected || done) {
-                                return false
-                            }
-                            ioc.emit('wcv:c', meta, chunk, ack)
-                            return true
-                        },
-                        onAck: (p, total) => {
-                            rec.activity()
-                            prog('upload', Math.floor(p / total * 100), p)
-                        },
-                        trace,
-                    })
-                    sender.promise.then(() => {
-                        if (kind === 'push') {
-                            rec.settle(true, undefined)
-                        }
-                    }, (code) => {
-                        if (code !== 'done') {
-                            rec.settle(false, code)
-                        }
-                    })
-                }, (code) => {
-                    rec.settle(false, code)
-                })
-        })
-    }
-
-    //sendCancel, 通知伺服器丟棄該id(不等待結果)
-    function sendCancel(targetId) {
-        if (!ioc || !ioc.connected || hello === null) {
-            return
-        }
-        let enc = encodeEnvelope({ t: 'cancel', id: targetId })
-        if (!enc.ok) {
-            return
-        }
-        let h = sendChunks({
-            id: genID(),
-            bytes: enc.bytes,
-            chunkBytes: Math.min(po.chunkBytes, hello.chunkBytes),
-            window: 1,
-            ackTimeoutMs: po.ackTimeoutMs,
-            emit: (meta, chunk, ack) => {
-                if (!ioc.connected) {
-                    return false
-                }
-                ioc.emit('wcv:c', meta, chunk, ack)
-                return true
-            },
-            trace,
-        })
-        h.promise.then(() => {}, () => {})
     }
 
     /**
@@ -904,10 +411,7 @@ function WConversiClient(opt) {
      * @returns {Promise} 回傳Promise，resolve伺服器pm.resolve之值(含0、false、''、null；undefined之往返為undefined、NaN為null)；reject固定詞彙、伺服器pm.reject之值(經遮罩，Error為字串)或signal.reason
      */
     wo.execute = function(func, input, cbProgress, ropt) {
-        if (typeof func !== 'string' || func === '') {
-            return Promise.reject('invalid func: must be a non-empty string')
-        }
-        return call('execute', (id, authorization) => ({ t: 'req', id, func, input, authorization }), cbProgress, ropt)
+        return cs.execute(func, input, cbProgress, ropt)
     }
 
     /**
@@ -923,26 +427,20 @@ function WConversiClient(opt) {
      * @returns {Promise} 回傳Promise，全部片段經伺服器確認即resolve；reject固定詞彙或signal.reason
      */
     wo.push = function(data, cbProgress, ropt) {
-        let mode = 'deliver'
-        try {
-            let m = ropt ? ropt.mode : undefined //只讀一次
-            if (m === 'broadcast' || m === 'deliver') {
-                mode = m
-            }
-        }
-        catch (err) {}
-        return call('push', (id, authorization) => ({ t: 'push', id, mode, data, authorization }), cbProgress, ropt)
+        return cs.push(data, cbProgress, ropt)
     }
 
     /**
-     * 關閉(恆resolve): 停止重連、斷線、在途以disconnected reject、清除計時器
+     * 關閉(恆resolve): 停止重連、斷線、在途與排隊之呼叫以disconnected reject、清除計時器
      *
      * @memberof WConversiClient
      * @function close
      * @returns {Promise} 回傳Promise
      */
     wo.close = function() {
-        shutdown('disconnected')
+        ended = true
+        cs.shutdown(serverClosed ? 'disconnected by server' : 'disconnected') //伺服器主動斷線之通知期間內同步close(): 保留該終態
+        stopTransport()
         return Promise.resolve()
     }
 
@@ -969,7 +467,7 @@ export default WConversiClient
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 15:10:01 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 15 2026 22:19:33 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

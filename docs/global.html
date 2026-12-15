@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConversiClient.html">WConversiClient</a><ul class='methods'><li data-type='method'><a href="WConversiClient.html#.close">close</a></li><li data-type='method'><a href="WConversiClient.html#.execute">execute</a></li><li data-type='method'><a href="WConversiClient.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiClient.html#.push">push</a></li></ul></li><li><a href="WConversiServer.html">WConversiServer</a><ul class='methods'><li data-type='method'><a href="WConversiServer.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiServer.html#.pushAll">pushAll</a></li><li data-type='method'><a href="WConversiServer.html#.pushTo">pushTo</a></li><li data-type='method'><a href="WConversiServer.html#.stop">stop</a></li></ul></li></ul><h3>Global</h3><ul><li><a href="global.html#callListenerEntry">callListenerEntry</a></li><li><a href="global.html#getListenerEntries">getListenerEntries</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConversiClient.html">WConversiClient</a><ul class='methods'><li data-type='method'><a href="WConversiClient.html#.close">close</a></li><li data-type='method'><a href="WConversiClient.html#.execute">execute</a></li><li data-type='method'><a href="WConversiClient.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiClient.html#.push">push</a></li></ul></li><li><a href="WConversiServer.html">WConversiServer</a><ul class='methods'><li data-type='method'><a href="WConversiServer.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiServer.html#.pushAll">pushAll</a></li><li data-type='method'><a href="WConversiServer.html#.pushTo">pushTo</a></li><li data-type='method'><a href="WConversiServer.html#.stop">stop</a></li></ul></li></ul><h3>Global</h3><ul><li><a href="global.html#attachPacketGuard">attachPacketGuard</a></li></ul>
     
 </nav>
 
@@ -130,7 +130,7 @@
 
     
 
-    <h4 class="name" id="callListenerEntry"><span class="type-signature"></span>callListenerEntry<span class="signature">(ee, name, e, args)</span><span class="type-signature"></span></h4>
+    <h4 class="name" id="attachPacketGuard"><span class="type-signature"></span>attachPacketGuard<span class="signature">(eng, onBad)</span><span class="type-signature"> &rarr; {undefined}</span></h4>
 
     
 
@@ -140,13 +140,14 @@
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>呼叫一個監聽者: once者呼叫前移除; 回傳Promise者掛上空的reject處理(監聽者回傳值一律忽略); 同步拋錯交呼叫端處理</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>於 engine 掛上封包守門(engine.io 於發出 packet 事件後才依 packet.type 派送 message, 故不合格之封包改其型別使之不交給 socket.io 解碼器;
+其後同一連線之封包(含同一 POST 內之後續附件)一律同樣處理, 並只通知一次)</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="listeners.mjs.html">listeners.mjs</a>, <a href="listeners.mjs.html#line47">line 47</a>
+        <a href="packetGuard.mjs.html">packetGuard.mjs</a>, <a href="packetGuard.mjs.html#line65">line 65</a>
     </li></ul></dd>
     
 
@@ -218,7 +219,7 @@
 
         <tr>
             
-                <td class="name"><code>ee</code></td>
+                <td class="name"><code>eng</code></td>
             
 
             <td class="type">
@@ -235,20 +236,20 @@
 
             
 
-            <td class="description last"><p>輸入eventemitter3實例</p></td>
+            <td class="description last"><p>輸入 engine.io(伺服端 socket 或客戶端 engine)物件, 須有 on 函數, 否則不作用</p></td>
         </tr>
 
     
 
         <tr>
             
-                <td class="name"><code>name</code></td>
+                <td class="name"><code>onBad</code></td>
             
 
             <td class="type">
             
                 
-<span class="param-type">String</span>
+<span class="param-type">function</span>
 
 
 
@@ -259,214 +260,7 @@
 
             
 
-            <td class="description last"><p>輸入事件名稱</p></td>
-        </tr>
-
-    
-
-        <tr>
-            
-                <td class="name"><code>e</code></td>
-            
-
-            <td class="type">
-            
-                
-<span class="param-type">Object</span>
-
-
-
-            
-            </td>
-
-            
-
-            
-
-            <td class="description last"><p>輸入監聽者{ fn, context, once }</p></td>
-        </tr>
-
-    
-
-        <tr>
-            
-                <td class="name"><code>args</code></td>
-            
-
-            <td class="type">
-            
-                
-<span class="param-type">Array</span>
-
-
-
-            
-            </td>
-
-            
-
-            
-
-            <td class="description last"><p>輸入參數</p></td>
-        </tr>
-
-    
-    </tbody>
-</table>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        
-            
-
-    
-
-    <h4 class="name" id="getListenerEntries"><span class="type-signature"></span>getListenerEntries<span class="signature">(ee, name)</span><span class="type-signature"> &rarr; {Array}</span></h4>
-
-    
-
-
-
-
-<dl class="details">
-    
-    <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>取得某事件之監聽者清單之複本{ fn, context, once }(依eventemitter3之內部結構; 取不到時退回listeners(), 視為非once、this為emitter)</p></li></ul></dd>
-    
-
-    
-    <dt class="tag-source">Source:</dt>
-    <dd class="tag-source"><ul class="dummy"><li>
-        <a href="listeners.mjs.html">listeners.mjs</a>, <a href="listeners.mjs.html#line12">line 12</a>
-    </li></ul></dd>
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-</dl>
-
-
-
-
-
-
-
-
-
-
-
-
-
-    <h5 class="h5-parameters">Parameters:</h5>
-    
-
-<table class="params">
-    <thead>
-    <tr>
-        
-        <th>Name</th>
-        
-
-        <th>Type</th>
-
-        
-
-        
-
-        <th class="last">Description</th>
-    </tr>
-    </thead>
-
-    <tbody>
-    
-
-        <tr>
-            
-                <td class="name"><code>ee</code></td>
-            
-
-            <td class="type">
-            
-                
-<span class="param-type">Object</span>
-
-
-
-            
-            </td>
-
-            
-
-            
-
-            <td class="description last"><p>輸入eventemitter3實例</p></td>
-        </tr>
-
-    
-
-        <tr>
-            
-                <td class="name"><code>name</code></td>
-            
-
-            <td class="type">
-            
-                
-<span class="param-type">String</span>
-
-
-
-            
-            </td>
-
-            
-
-            
-
-            <td class="description last"><p>輸入事件名稱</p></td>
+            <td class="description last"><p>輸入通知函數, 於第一個不合格之封包被改型別後同步呼叫一次; 其拋錯不外洩</p></td>
         </tr>
 
     
@@ -492,7 +286,7 @@
 
         
 <div class="param-desc">
-    <p>回傳監聽者清單之複本</p>
+    <p>無回傳值</p>
 </div>
 
 
@@ -503,7 +297,7 @@
     </dt>
     <dd>
         
-<span class="param-type">Array</span>
+<span class="param-type">undefined</span>
 
 
 
@@ -534,7 +328,7 @@
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 15:10:01 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 15 2026 22:19:33 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

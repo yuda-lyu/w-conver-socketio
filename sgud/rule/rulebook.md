@@ -2,103 +2,118 @@
 
 本檔為套件設計與開發階段之規則帳本(藍圖),為要求程式碼須長成什麼樣,或由規格產出之測試(項目/說明/流程)有哪些,包含軸、單一擁有者、已知限制、破壞性變更紀錄,以及對應是哪些測試檔案或指令等,由agent自行編列、擴充與維護.當前已做到哪些記於`sgud/state/state.md`.過長時依類型拆為`rulebook_<類型>.md`,本檔只留索引.
 
-> 建立:2026-12-08(協定 2 改版).盤點指令一律於套件根執行(`git grep` 之範圍天然與 `.gitignore` 一致);行號隨改動漂移,以函數名與盤點指令重查為準.
+> 建立:2026-12-08(協定 2 改版).2026-12-15 改為「socket.io 轉接層」:協定與會期核心改用共用套件 `w-convercr`(下稱「核心」;其規則帳本為 `node_modules/w-convercr/sgud/rule/rulebook.md`,條目編號 `R-CR-nn`),本檔之舊 R1～R12 中已移至核心者改為「由 w-convercr 負責」並指向其條目,只留轉接層之規則.盤點指令一律於套件根執行(`git grep` 之範圍天然與 `.gitignore` 一致);行號隨改動漂移,以函數名與盤點指令重查為準.
 
-## R1 片段驗證(單一擁有者:`src/WConversiCore.mjs` 之 `createAssembler`)
+## 核心與傳輸之界線(單一來源;`src/` 各檔之註解引用本節)
 
-- **規則**:兩端收到之每一片(`wcv:c`,meta `{id,seq,total}`＋一個二進位附件)只經 `createAssembler().open(connKey).push(meta, payload)` 判定,回 `{ ok, code, violation }`;伺服器與用戶端不得各自另寫檢查.
-  - `meta` 須為純物件;`id` 符合 `RE_ID`(1～64 個英數字、`_`、`-`);`seq`、`total` 為安全整數,`0 ≤ seq < total`,`total ≤ maxChunks(maxMessageBytes, min(chunkBytes, MIN_CHUNK_BYTES))`(超過為 `message too large`;`MIN_CHUNK_BYTES`＝16384 為協定之最小片長,使片長較小之送端之合法訊息不被判過大,修正輪 2026-12-08 補);同一 `id` 之 `total` 前後一致;首片 `seq` 須為 0,其後依序遞增(重複、亂序、缺片皆 `protocol error`).
-  - 酬載為非空二進位且 `≤ chunkBytes`;組完之位元組總數 `≤ maxMessageBytes`;組完須能 `decodeEnvelope` 為合法封套.
-  - 組裝狀態以每連線之 `Map` 存放(`id` 為 `__proto__`、`constructor` 等亦不寫入任何原型);斷線(`clear`)即清空;未組完者 TTL(`partialTtlMs`)到期即丟棄並記為已拒收.
-  - 預算:每連線組裝中訊息數(`maxPendingPerConn`)、每連線位元組(`maxPendingBytesPerConn`)、全部連線位元組(`maxPendingBytesTotal`);超量回 `too many pending`/`server busy`,**不計違規**.**只約束多片訊息**:單片(`total === 1`)即收即交、不入 `Map`,不受此三項約束(仍受 `maxMessageBytes`).
-  - **已拒收之後續片**:同一 `id` 被拒收後,其後之片**須 `total` 與被拒時相同且 `seq < total`** 才回同一拒收碼且不計違規(最多 `REFUSED_FOLLOW`＝16 片,＝`window` 上限);`total` 不同、`seq ≥ total` 或 `total` 非數字者照常檢查(計違規);每連線記住最近 `REFUSED_KEEP`(64)個已拒收 `id`.理由:送端視窗內已送出之後續片不可再被算成違規,但不得成為逃過違規計數之通道.
-  - 送端(`sendChunks`)結束(全 ack、拒收、逾時、取消)時放下切片之參照,傳輸層仍持有之 ack 回呼不再持有訊息位元組.
-- **盤點**:`git grep -n "createAssembler(" -- src` → 站點全集:`WConversiServer.mjs`(每連線 open)、`WConversiClient.mjs`(單一連線 open);`git grep -n "return reject(\|return { ok: false" -- src/WConversiCore.mjs` → 拒收點全集(皆在 `push` 內).
-- **判準**:已套=該端收片之唯一入口為 `push`;未套=任何端在 `push` 之外讀 meta 數值或自建暫存;刻意不套=無.
-- **測試**:`test/unit-assembler.test.mjs`(假時鐘;向量 `test/tools/chunkVectors.mjs`)、`test/api-protocol-malformed.test.mjs`(經真 socket)、`test/api-large.test.mjs`(邊界與多片並行超量).
+| 事項 | 擁有者 | 說明 |
+|---|---|---|
+| 封套、分片與組裝、片標頭驗證、ack 碼、窗口送出 | **核心** | `encodeEnvelope`、`decodeEnvelope`、`splitBytes`、`sendChunks`、`createAssembler` 不於本套件使用 |
+| hello 協商(版本、片長範圍)、握手期限(客戶端 hello 逾時、伺服端 hello 送出失敗) | **核心** | 轉接層只把傳輸事件轉成核心入口 |
+| 請求與回覆、推送、取消、逾時、`signal`、名額與外送上限、違規計數與處置 | **核心** | 計數站點只有核心之 `onViolation`(R-CR-21) |
+| 監聽者隔離、`error` 事件只發固定詞彙、診斷遮罩、`authSecrets` | **核心** | 事件由 `ss.emit`/`cs.emit` 發出;監聽者逐一隔離(wsemi `evEmit`) |
+| opt 讀取:共用鍵、`verifyConn`、`getToken`、`tokenType`、已移除之鍵 | **核心**(`readSessionOpt`) | 轉接層以**同一個** `getOptReader` 先交 `readSessionOpt(rd, side)`,再讀傳輸專屬之鍵,每鍵只讀一次 |
+| HTTP/Hapi 之建立與停止、`host`、`pathPolling`、CORS、`serveClient:false`、`maxHttpBufferSize` | **轉接層** | 傳輸專屬 |
+| socket.io 之連線、重連、`ioSettings` 白名單、握手 `auth`、事件名 `wcv:hello`/`wcv:c`/`wcv:err` | **轉接層** | 線上事件名與參數形狀不變 |
+| 封包守門(`checkPacket`、`attachPacketGuard`) | **轉接層** | 只判定封包是否合格;違規之計數與處置交核心(T3) |
+| 握手時之 `verifyConn` 呼叫(`io.use`) | 轉接層呼叫、**核心**判定 | 以 `ss.checkConn` 為唯一出口 |
+| 傳輸之關閉:優雅(`socket.disconnect(true)`)與異常中斷(`engine.close(true)`) | **轉接層** | 核心呼叫 `conn.close`/`conn.terminate`,轉接層映射(T2) |
+| 關閉原因之詞彙(`connClose`、`error`、reject 值) | **核心**(`ERR_CODES`) | 轉接層不增列(T6);唯一之例外見 T6 |
 
-## R2 封包守門(單一擁有者:`src/packetGuard.mjs`)
+換成其他傳輸(如 `w-converws`)時,只換「轉接層」那一欄:核心之呼叫順序與入口相同,見核心 README〈轉接層須實作之介面〉.
 
-- **規則**:engine.io 之 `'packet'` 事件(早於 socket.io 解碼)逐包以 `checkPacket` 判定;二進位事件之附件數須恰為 1 且事件名須為 `wcv:c`;`BINARY_ACK` 與非預設 namespace 一律拒;不合者(及同一連線首個不合包之後之全部包)把 `packet.type` 改為非 engine.io 型別(`wcv-dropped`),使其不被分派至 socket.io(engine.io 於 `'packet'` 之後才依型別分派,改型別即丟棄),並於首個不合包發 `error('protocol error')` 且 `close(true)`(不緩衝附件).
-- **盤點**:`git grep -n "checkPacket" -- src` → 站點:`WConversiServer.mjs`(每個 engine 連線)、`WConversiClient.mjs`(engine 建立時).
-- **判準**:已套=兩端皆掛;未套=任一端未掛.
-- **測試**:`test/unit-guard.test.mjs`(`checkPacket` 逐類標頭:非 message、BINARY_ACK、附件數與其位數上限 23、命名空間、事件名、讀取拋錯)、`test/api-protocol-malformed.test.mjs`「封包守門: …」5 案、「客戶端收不合守門之二進位封包」.
+## 由 w-convercr 負責之舊規則(R1～R5 部分、R9～R11)
 
-## R3 失敗通道(固定詞彙)
+| 舊條 | 內容 | 現由 | 核心之測試 |
+|---|---|---|---|
+| R1 片段驗證 | 兩端每一片之驗證、組裝、預算、已拒收之後續片 | 核心 R-CR-05、R-CR-13、R-CR-21 | 核心 `unit-assembler`、`unit-malicious`、`unit-chunks` |
+| R3 失敗通道(固定詞彙、落定碼) | reject 值與 `error` 事件之詞彙、遮罩 | 核心 R-CR-01、R-CR-08、R-CR-11、R-CR-12;轉接層之接線見 T4、T6 | 核心 `unit-protocol`、`unit-diag`、`unit-session-*` |
+| R4 生命週期(會期部分) | 計時器不殘留、永不懸置 | 核心 R-CR-06、R-CR-07、R-CR-22;傳輸之拆除見 T7 | 核心 `unit-hang-guard`、`unit-reentry` |
+| R7 身分 | 逐則 `verifyConn`、`getToken`、`tokenType`、嚴格 `true` | 核心 R-CR-09、R-CR-10;握手時之呼叫見 T1 | 核心 `unit-session-server`、`unit-readSessionOpt` |
+| R8 opt 讀取與診斷(共用鍵部分) | 無效值取預設、已移除之鍵拋錯、診斷經 `getDiag` | 核心 R-CR-08、R-CR-09、R-CR-16;傳輸專屬鍵見 T8 | 核心 `unit-readSessionOpt`、`unit-diag` |
+| R9 Core 之獨立性 | Core 不引用傳輸 | 核心 R-CR-02;本套件不再提供 Core 之匯入路徑 | 核心 `unit-protocol` |
+| R10 在途上限與回覆 | 名額計至回覆獲 ack 才釋放、推送外送上限 | 核心 R-CR-13 | 核心 `unit-session-server`;本套件 `test/api-limits.test.mjs`(經真實 socket.io:推送達外送上限 `'server busy'`、回覆未獲 ack 前之新請求 `'too many pending'` 且不計違規) |
+| R11 監聽者派發 | 逐一隔離、`once`/`this` | 核心 R-CR-07(wsemi `evEmit`);介面層之 `once`/`this` 見 T5 | 核心 `unit-isolation` |
+| R12 建置入口之匯出(`WConversiCore.mjs` 部分) | 函數組入口只有具名匯出 | 核心 R-CR-03(17 項) | 核心 `unit-entry` |
 
-- **規則**:用戶端 `execute`/`push` 成功 resolve 任何值(含假值),失敗 reject 固定詞彙(`ACK_CODES` 與 `'disconnected'`、`'disconnected by server'`、`'timeout'`、`'protocol version mismatch'`、`'getToken failed'`、`'invalid …: …'`)或伺服器 `pm.reject` 之值(以 `maskDiagErr` 遮罩,含請求之 authorization token);以 `signal` 中止者 reject `signal.reason`.兩端 `error` 事件只發固定詞彙字串,細節只經 `funLog`(wsemi `getDiag`).每個 Promise 恰落定一次;`pm` 多次落定只取第一次.
-- **斷線之落定碼**:
+## T1 傳輸事件 → 核心入口(單一擁有者:兩個轉接檔之事件接線區)
 
-  | 情形 | 當下尚未落定之呼叫 | 用戶端 `error` | 其後之新呼叫 |
-  |---|---|---|---|
-  | 傳輸中斷(自動重連) | `'disconnected'` | — | 排隊至重連後送出 |
-  | 伺服器主動斷線(`stop()`、協定違規;不自動重連) | `'disconnected'`(含等待 hello 者) | `'disconnected by server'` | `'disconnected by server'` |
-  | 用戶端 `close()`、停用重連而無法連線 | `'disconnected'` | `close()` 不發;無法連線發 `'disconnected'` | `'disconnected'` |
+- **規則**:每個傳輸事件只轉成一個核心入口,不另寫判斷:
+  - 伺服端:`io.use` → `ss.checkConn({ apiType:'connect', authorization, query, headers, address })`(通過才 `next()`;`stop()` 後一律拒);`connection` → `ss.attach(conn, { verified: true })`(握手已驗證,核心立即送 hello 並發 `connChange`);`socket.on('wcv:c')` → `h.onChunk`;`socket.on('disconnect')` → `h.onClose`;封包守門 → `h.onViolation`(T3);`wo.pushAll`/`pushTo` → `ss.pushAll`/`pushTo`(轉接層之 `stopping` 旗標已立者先 reject `'disconnected'`:`stop()` 同步設旗,而核心之 `stopSessions` 於微工作內才生效,同一同步堆疊內之 `stop(); pushAll()` 否則仍會送出,改前於 `stop()` 返回時即不再送);`wo.stop` → `ss.stopSessions()`(先於任何傳輸之拆除).
+  - 客戶端:`auth` 回呼 → `cs.getAuthorization()`;`connect` → `cs.onConnect(conn)`;`wcv:hello` → `cs.onHello`;`wcv:c` → `cs.onChunk`;`wcv:err`(純物件、`id` 字串、`code==='partial expired'`)→ `cs.onPartialExpired`;`disconnect` → `cs.onDisconnect`(`'io server disconnect'` 另 `cs.shutdown('disconnected by server')`;**終態須先於通知確立**:轉接層先設 `ended`、`serverClosed`,再呼叫 `cs.onDisconnect`,使監聽者於通知期間同步 `close()` 時 `wo.close` 不改寫終態);`connect_error`(`'permission denied'`)→ `cs.onDenied()`;`reconnect` → `cs.emit('connReconnect')`;`wo.execute`/`push` → `cs.execute`/`push`;`wo.close` → `cs.shutdown('disconnected')`.
+  - **握手 `auth` 帶客戶端之片長上限**:socket.io 無獨立之客戶端 hello,客戶端於握手 `auth` 另帶 `chunkBytes`(取自 `cs.hello()`),伺服端映射為核心之 `conn.peerChunkBytes`(外送片長取己方與對端較小者);1.x 伺服器與舊客戶端不送/不讀者,核心視為未告知而用己方值.理由:核心之收端以己方 `po.chunkBytes` 驗片,客戶端 `chunkBytes` 小於伺服器時,不告知則伺服器以較大之片送出而被拒(舊版以伺服端 hello 之片長收,無此問題).
+- **盤點**:`git grep -n "io.use\|io.on('connection'\|socket.on(\|ioc.on(\|ioc.io.on(" -- src`(全部傳輸事件之站點;每一站點對應上列一個核心入口);`git grep -n "ss\.\|cs\.\|h\.on" -- src`(核心入口之呼叫點).
+- **判準**:已套=上列每一事件各有接線案(下列測試);未套=轉接層於轉入核心之前自行解析封套、計數或改寫落定值.
+- **測試**:`test/api-wiring.test.mjs`「伺服端: 傳輸事件 → 核心入口」「客戶端: 傳輸事件 → 核心入口」「其餘入口與生命週期之接線」(走真實 socket.io;對端為原生 `socket.io-client`／原生 `socket.io` 伺服器以線上協定觀察).「其餘入口」七案釘住外審指出之可存活改法:`stop()` 同步閘門、通知期間之 `close()` 不改終態、`reconnect_failed` 接線、核心永久關閉後轉接層停止傳輸、`wcv:err` 之 `code` 判定、`verifyConn` 之 `query`/`headers` 取自握手、`pathPolling` 自訂路徑.
 
-  - 站點(`src/WConversiClient.mjs`):`ioc.on('disconnect')` 之兩分支(`'io server disconnect'` 分支以 `rejectAll('disconnected')` 落定、`closedCode = 'disconnected by server'`);送出前之 `!ioc.connected`;`connect_error` 不可重連與 `reconnect_failed`;`wo.close`.`'disconnected by server'` 只許出現於 `closedCode` 之指定與 `emitError`.
-  - 盤點:`git grep -n "disconnected" -- src/WConversiClient.mjs`.
-  - 已知:否定 `ack` 與伺服器之斷線封包同批到達時,斷線處理先於 `ack` 代碼之非同步落定,該呼叫得 `'disconnected'` 而非 `ack` 之代碼.
-- **盤點**:`git grep -n "emitError(" -- src`(error 事件之全部發送點);`git grep -n "settle(false\|rejectAll(" -- src/WConversiClient.mjs`(用戶端失敗落定點);`git grep -n "reject('" -- src`.
-- **判準**:已套=發送值為字串常值或 `ACK_CODES` 之成員;未套=把 `Error` 物件、原始例外訊息或使用者資料放進 `error` 事件或 reject 值.
-- **測試**:`test/api-failure.test.mjs`、`test/api-falsy.test.mjs`、`test/api-diag.test.mjs`、`test/api-connection.test.mjs`(落定碼三案:`stop()`、hello 前主動斷線、協定違規斷線)、`test/api-lifecycle.test.mjs`(`close()`)、`test/api-edge.test.mjs`(停用重連).
+## T2 核心 → 傳輸函數(單一擁有者:兩個轉接檔之 `conn` 物件)
 
-## R4 生命週期與資源釋放
+- **規則**:核心只經 `conn`(伺服端:`sendChunk`、`sendControl`、`close`、`terminate`;客戶端:`sendChunk`、`close`、`terminate`)作用於傳輸,映射固定:
+  - `sendChunk(meta, bytes, ackCb)` → `socket.emit('wcv:c', meta, bytes, ackCb)`;傳輸已斷(`!connected`)回 `false`(核心視為不可送).
+  - `sendControl({ t:'hello', v, chunkBytes, maxMessageBytes })` → `socket.emit('wcv:hello', { v, chunkBytes, maxMessageBytes })`(無 `t` 鍵);`{ t:'partial expired', id }` → `socket.emit('wcv:err', { id, code:'partial expired' })`.
+  - `close(reason)` → 優雅關閉:伺服端 `socket.disconnect(true)`(對端見 `'io server disconnect'`);客戶端記 `ended` 後停止傳輸(永久,不重連).封包守門觸發之關閉改以 `engine.close(true)`(傳輸已不可解,不等寫出緩衝排空;對端見 `'transport close'`).
+  - `terminate(reason)` → 異常中斷:伺服端 `engine.close(true)`、客戶端關閉底層 transport,使對端見 `'transport close'` 而**重連**(已交給傳輸之位元組無從收回:ack 逾時、hello 送出失敗).
+- **盤點**:`git grep -n "sendChunk\|sendControl\|terminate\|closeEngine\|dropTransport\|stopTransport" -- src`.
+- **判準**:已套=核心之每個 `conn` 函數各有接線案;`close` 與 `terminate` 在對端可區分(`'io server disconnect'` 對 `'transport close'`).
+- **測試**:`test/api-wiring.test.mjs`「核心 → 傳輸函數」(`partial expired` → `wcv:err`、ack 逾時之 `terminate`、違規累計之 `close`)、`test/api-protocol-malformed.test.mjs`、`test/api-connection.test.mjs`.
 
-- **規則**:伺服器 `ready` 恆 resolve 布林(埠被占 → `false`＋`error`,不 reject);`stop()` 順序固定:標記停止 → 取消處理中之請求 → `io.disconnectSockets(false)` → 等各 engine 連線關閉(至多 `STOP_DRAIN_MS`)→ `io.engine.close()` → 自建者停 Hapi、`serverHapi` 者只卸載本套件之 listener 並解除掛載標記;`stop()` 可重入、恆 resolve.用戶端 `close()` 後一切呼叫 reject `'disconnected'`,不殘留計時器與監聽.斷線時清除本套件放入 `sendBuffer` 之 `wcv:*` 封包(重連後不補送).
-- **盤點**:`git grep -n "setTimeout(\|setInterval(" -- src`(每個計時器須有對應之 clear);`git grep -n "\.on('" -- src`(每個監聽須於 stop/close 時移除或隨物件釋放).
-- **判準**:已套=每個計時器有 clear 路徑;測試收尾之殘留檢查(`test/tools/harness.mjs` 之 `createTracker().end`:埠釋放、行程監聽數回基準、無新計時器)全綠.
+## T3 封包守門與核心共用同一違規計數(單一擁有者:`src/packetGuard.mjs` 判定;核心之 `onViolation` 計數)
+
+- **規則**:engine.io 之 `'packet'` 事件(早於 socket.io 解碼)逐包以 `checkPacket` 判定;二進位事件之附件數須恰為 1 且事件名須為 `wcv:c`;`BINARY_ACK` 與非預設 namespace 一律拒;不合者(及同一連線首個不合包之後之全部包)把 `packet.type` 改為 `wcv-dropped`(engine.io 於 `'packet'` 之後才依型別分派,改型別即丟棄),並**只通知轉接層一次**.轉接層收到通知後:先令核心之 `close` 改為立即關閉傳輸(`force`),再以 `MAX_VIOLATIONS`(3,與核心之單一連線違規上限同值)次呼叫核心之 `onViolation()`(同一個計數:之前已有之片段違規累計入,達上限者由核心發 `error('protocol error')` 並結束連線,恰一次),最後 `engine.close(true)`(冪等).須先計違規再關傳輸:傳輸先關則核心已收到 `onClose`,違規與 `error` 皆不再發.尚無核心連線(握手階段)者,轉接層自行 `emitError('protocol error')` 並關傳輸.
+- **盤點**:`git grep -n "attachPacketGuard\|MAX_VIOLATIONS\|checkPacket" -- src`(站點:伺服端每個 engine 連線、客戶端 engine 開啟時);`git grep -n "onViolation" -- src`(轉接層之呼叫點;不得出現第二份計數器).
+- **判準**:已套=違規之累計只有核心一處(`protocol-violation` trace 之 `count` 為 1、2、3 單調);未套=轉接層自存計數、自行發 `error('protocol error')`(握手階段除外).
+- **測試**:`test/unit-guard.test.mjs`(`checkPacket`、`attachPacketGuard`)、`test/api-wiring.test.mjs`「封包守門與核心共用同一違規計數」(兩端各 0/1/2 次片段違規後再 1 個不合格封包)、`test/api-protocol-malformed.test.mjs`「封包守門: …」5 案.
+
+## T4 四種中斷情形之落定值(單一擁有者:客戶端轉接層之 `disconnect`/`connect_error` 分支與核心之落定政策)
+
+| 情形 | 在途呼叫 | 排隊呼叫(等 hello) | 其後新呼叫 | 重連 | `error` 事件 |
+|---|---|---|---|---|---|
+| 伺服器停止(`stop()`) | `'disconnected by server'` | 握手已通過者無排隊;握手未完成者收不到通知,與網路中斷同樣持續重試 | `'disconnected by server'` | 否 | `'disconnected by server'` |
+| 伺服器主動斷線(違規累計、原生伺服器 `disconnect(true)`) | `'disconnected by server'` | `'disconnected by server'` | `'disconnected by server'` | 否 | `'disconnected by server'` |
+| 網路中斷(傳輸層被毀) | `'disconnected'` | 保留至重連後送出 | 排隊至重連後送出 | 是(`connReconnect`) | 無 |
+| 網路中斷而不會重連(`reconnection:false`、socket 已銷毀、重連次數耗盡) | `'disconnected'` | `'disconnected'` | `'disconnected'` | 否(永久關閉,須另建用戶端) | `'disconnected'` 一次(於 `connClose` 之後;監聽者已於通知內 `close()` 者不發) |
+| 握手被拒(`permission denied`) | 無(尚無 hello) | `'permission denied'` | `'permission denied'` | 否(永久關閉,須另建用戶端) | `'permission denied'` |
+
+- **規則**:伺服器主動斷線(`'io server disconnect'`)→ `cs.onDisconnect` 後 `cs.shutdown('disconnected by server')`;其餘傳輸中斷 → `cs.onDisconnect({ reason:'disconnected', code:'disconnected' })`(暫時;重連交 socket.io;傳輸中斷時已排隊之呼叫之處置見下條「與改前之差異」,轉接層不另寫落定邏輯);`connect_error('permission denied')` → `cs.onDenied()` 並停止傳輸(socket.io 於握手被拒後不重連,轉接層同時明確停止);不會再重連者(`willReconnect()` 為假:socket 已銷毀或停用重連;`disconnect` 與 `connect_error` 兩分支共用此判定)與 `reconnect_failed` → `finish('disconnected', true)`(發 `error('disconnected')` 並以核心之 `shutdown` 永久關閉,落定仍由核心做).
+- **與改前之差異(2026-12-15 主控裁定)**:會自動重連之傳輸中斷,尚在等 hello 之排隊呼叫改前一律 reject `'disconnected'`,現依核心政策(R-CR-11)保留至重連後送出;`connClose` 之 `reason` 為 `ERR_CODES` 詞彙;`reconnection:false` 者於傳輸中斷即永久關閉並發 `error`(改前不發 `error`,其後之呼叫等自身逾時,`timeout:0` 則永不落定).`stop()` 只通知已有連線會期之用戶端,握手中者持續重試(核心之會期無其連線);停止中(`stopping`)之拒絕一律先 `closeEngine(socket.conn)` 再 `next(err)`,不得使用戶端收到 `'permission denied'`(會永久關閉,伺服器重啟後連不回來).
+- **終態先於通知**:`finish(code, true)` 先 `cs.shutdown(code)` 再發 `error`,監聽者於通知內同步 `close()` 者不改寫終態.
+- **盤點**:`git grep -n "disconnected\|onDenied\|shutdown(" -- src/WConversiClient.mjs`.
+- **測試**:`test/api-wiring.test.mjs`「四種中斷情形」、`test/api-connection.test.mjs`、`test/api-auth.test.mjs`.
+- **已知**:否定 `ack` 與伺服器之斷線封包同批到達時,斷線處理先於 `ack` 代碼之非同步落定,該呼叫得 `'disconnected by server'` 而非 `ack` 之代碼.
+
+## T5 事件介面(單一擁有者:`wsemi/src/evem.mjs` 與核心之 `emit`)
+
+- **規則**:兩個類別之實例為 `Evem`:`on(event, fn, context)` 之 `this` 為 `context`(預設為實例)、`once` 只觸發一次、一個監聽者拋錯或回傳被拒絕之 Promise 不影響其餘監聽者與行程;轉接層不自行呼叫使用者監聽者(一律經 `ss.emit`/`cs.emit`).
+- **盤點**:`git grep -n "\.listeners(\|getListenerEntries" -- src` → 0 筆.
+- **測試**:`test/api-wiring.test.mjs`「事件介面」、`test/api-edge.test.mjs`(`once('execute')`).
+
+## T6 詞彙(單一擁有者:核心之 `ERR_CODES`;轉接層不增列)
+
+- **規則**:轉接層發出之 `error` 事件值、reject 值與關閉原因一律取自核心之 `ERR_CODES`;`connClose` 之 `reason` 為 `ERR_CODES` 之一(傳輸原生之原因如 `'io server disconnect'`、`'transport close'` 不外露).轉接層自行發出者:`'listen failed'`、`'stop failed'`(核心保留給轉接層)、握手階段之 `'protocol error'`、`'disconnected'`、`'getToken failed'`、`'permission denied'`.**唯一例外**:`corsOrigins` 無效時之警告字串(`invalid corsOrigins…; CORS is disabled`),傳輸專屬,維持現行(2026-12-15 主控裁定).
+- **盤點**:`git grep -n "emitError('\|finish('\|shutdown('" -- src`(逐一核對屬 `ERR_CODES`).
+- **測試**:`test/api-wiring.test.mjs`(各落定值以 `ERR_CODES` 驗證).
+
+## T7 生命週期與資源釋放(傳輸部分)
+
+- **規則**:伺服器 `ready` 恆 resolve 布林(埠被占 → `false`＋`error('listen failed')`,不 reject);`stop()` 順序固定:標記停止 → `ss.stopSessions()`(核心同步落定在途,送 trace `stop`)→ 取消處理中之請求 → `io.disconnectSockets(false)` → 等各 engine 連線關閉(至多 `STOP_DRAIN_MS`)→ `io.engine.close()` → 自建者停 Hapi、`serverHapi` 者只卸載本套件之 listener 並解除掛載標記;`stop()` 可重入、恆 resolve.用戶端 `close()` 後一切呼叫 reject `'disconnected'`(`wo.close` 用 `cs.shutdown('disconnected')`,不用 `cs.close()` 之 `'closed'`),不殘留計時器與監聽.斷線時清除本套件放入 `sendBuffer` 之 `wcv:*` 封包(重連後不補送).
+- **盤點**:`git grep -n "setTimeout(\|setInterval(" -- src`(每個計時器須有對應之 clear);`git grep -n "\.on('" -- src`.
+- **判準**:測試收尾之殘留檢查(`test/tools/harness.mjs` 之 `createTracker().end`:埠釋放、行程監聽數回基準、無新計時器)全綠.
 - **測試**:`test/api-lifecycle.test.mjs`、`test/api-connection.test.mjs`,以及每個 api 測試檔之 `afterEach`.
 - **已知上游行為**:engine.io 輪詢傳輸於伺服器主動關閉且無待回應之 GET 時,留下內部 30 秒之 `closeTimeout` 計時器(不可設定);`stop()` 以 `engine.close()`(discard)避開;測試收尾先等伺服器看到客戶端斷線再 `stop()`.
 
-## R5 socket.io v4 傳輸語意
+## T8 傳輸專屬之 opt 與 socket.io 傳輸語意
 
-- **規則**:`serveClient: false`;`maxHttpBufferSize = ceil(chunkBytes/3)×4 + 65536`(涵蓋輪詢之 base64 放大);事件名一律 `wcv:` 前綴(`wcv:hello`、`wcv:c`、`wcv:err`),不監聽 socket.io 保留名;hello 未到前之呼叫排隊,`ackTimeoutMs` 內未收到 hello(如連到 1.x 伺服器)即 `protocol version mismatch` 並關閉;hello 之 `v` 不符同.
-- **盤點**:`git grep -n "'wcv:" -- src`;`git grep -n "serveClient\|maxHttpBufferSize" -- src`.
-- **測試**:`test/api-connection.test.mjs`(hello 排隊、版本不符、無 hello 之伺服器、偽造事件)、`test/api-large.test.mjs`(輪詢大訊息)、`test/api-cors.test.mjs`(`/socket.io/socket.io.js` 不提供).
+- **規則**:`parseOpt` 以**同一個** `getOptReader` 先 `readSessionOpt(rd, side)`(共用鍵與已移除之鍵),再讀傳輸專屬之鍵,每鍵只讀一次:伺服端 `port`、`host`(預設 `127.0.0.1`)、`serverHapi`(單一判定 `isHapiServer`:`listener` 為 `http.Server` 或 `https.Server`,且 `route`、`ext`、`register`、`start`、`stop` 皆為函數;拋錯先於任何副作用)、`pathPolling`、`corsOrigins`;客戶端 `url`、`pathPolling`、`ioSettings`(只取白名單並複製,計時鍵 0～2147483647 毫秒,否則略過並警告).`serveClient:false`;`maxHttpBufferSize = ceil(chunkBytes/3)×4 + 65536`(涵蓋輪詢之 base64 放大);事件名一律 `wcv:` 前綴,不監聽 socket.io 保留名;`corsOrigins` 只設於 engine.io(未給不設;`['*']` 全部;網域陣列或單一字串只回列出者;`false`、`''`、`[]` 停用且不發 error;其他無效值停用並發一則 `error`).存取控制只由 `verifyConn` 負責.
+- **盤點**:`git grep -n "rd(\|rd\.\(int\|strict\|warn\)" -- src`;`git grep -n "'wcv:" -- src`;`git grep -n "serveClient\|maxHttpBufferSize" -- src`;`git grep -n "console\." -- src`(應為 0).
+- **測試**:`test/api-opt.test.mjs`(含傳輸專屬鍵 `url`、`pathPolling`、`ioSettings`、`host` 無效時之 debug 警告全文,釘住各鍵之預設描述)、`test/api-cors.test.mjs`、`test/api-lifecycle.test.mjs`(parseOpt)、`test/api-edge.test.mjs`、`test/api-large.test.mjs`(輪詢大訊息)、`test/api-connection.test.mjs`(hello 排隊、版本不符、無 hello 之伺服器、偽造事件).
 
-## R6 CORS
+## T9 建置入口之匯出(`src/WConversiServer.mjs`、`src/WConversiClient.mjs`)
 
-- **規則**:`corsOrigins` 只設於 engine.io(握手與輪詢);未給不設;`['*']` 全部;網域陣列或單一字串只回列出者;`false`、`''`、`[]` 停用且不發 error;其他無效值停用並發一則 `error`;給 `serverHapi` 時同樣作用於本套件之 engine.io.存取控制只由 `verifyConn` 負責.
-- **盤點**:`git grep -n "parseCors\|cors" -- src/WConversiServer.mjs`.
-- **測試**:`test/api-cors.test.mjs`.
-
-## R7 身分
-
-- **規則**:用戶端於每次(重)連線之握手與每則請求前呼叫 `getToken`,送 `` `${tokenType} ${token}` ``;伺服器於握手(`apiType:'connect'`)與每則請求(`'execute'`、`'push'`)呼叫 `verifyConn({ apiType, authorization, query, headers, address })`,嚴格 `=== true` 才放行,其他值、拋錯、reject 一律 `permission denied`;未給放行;給非函數全拒並發一則 `error`.JSDoc 與 README 載〈使用者身分驗證原則〉第三節框架標準文字.
-- **盤點**:`git grep -n "verifyConn" -- src`;`git grep -n "getToken()" -- src`.
-- **測試**:`test/api-auth.test.mjs`.
-
-## R8 opt 讀取與診斷
-
-- **規則**:兩端以 wsemi `getOptReader` 逐鍵讀取,不改寫使用者之 opt;無效值取預設,`debug: true` 時警告(不含值);已移除之鍵(`strSplitLength`、用戶端 `token`)同步拋錯並指向新鍵;`serverHapi` 給錯同步拋錯(單一判定 `isHapiServer`:`listener` 為 `http.Server` 或 `https.Server`,且 `route`、`ext`、`register`、`start`、`stop` 皆為函數;只具 `listener`＋`route` 之他物件不算;拋錯先於任何副作用);伺服器之 opt 非純物件同步拋錯(用戶端取預設);`ioSettings` 只取白名單並複製,計時鍵(`timeout`、`reconnectionDelay`、`reconnectionDelayMax`)須為 0～2147483647 之毫秒數,否則略過並警告.**讀取拋錯(getter 拋錯,讀取器狀態 `unreadable`)為「給了而無效」**,須先於「值為 undefined 即未給」判斷(如 `corsOrigins`).診斷一律經 `getDiag`(有 `funLog` 只交給它,否則 console 且細節經遮罩);**請求之 token(`authSecrets`:`tokenType` 之後至少 4 字元者)為秘密**:伺服器之 `verifyConn` 拋錯、`execute`/`clientPush` 處理函數拋錯之細節以 `diag.with` 遮罩,用戶端以最近一次取得之 token 為 getDiag 之 `secrets`;`onTrace` 交凍結物件、不含資料值、回呼拋錯不影響本體.
-- **盤點**:`git grep -n "rd(\|rd\.read(\|rd\.status(\|rd\.strict" -- src`;`git grep -n "console\." -- src`(應為 0;console 只經 getDiag);`git grep -n "diag(\|diagAuth(" -- src`(含使用者拋錯細節且有請求 token 之站點須為 `diagAuth`:`verifyConn threw`、execute 之 `listener threw`、`clientPush` 之 `emitSafeD`).
-- **測試**:`test/api-opt.test.mjs`、`test/api-diag.test.mjs`(含裸權杖二案)、`test/api-lifecycle.test.mjs`(parseOpt)、`test/api-edge.test.mjs`(corsOrigins getter、ioSettings 計時鍵).
-
-## R9 Core 之獨立性(使用者裁示 2026-12-08)
-
-- **規則**:`src/WConversiCore.mjs` 不得引用 socket.io、hapi 或本套件其他模組;計時器由呼叫端注入;對外入口 `w-conversi/src/WConversiCore.mjs`.
-- **盤點**:`git grep -n "^import" -- src/WConversiCore.mjs` → 只允許 `wsemi/src/*`.
-- **測試**:`test/unit-assembler.test.mjs`(以假時鐘驅動).
-
-## R10 伺服器在途上限與回覆(單一擁有者:`src/WConversiServer.mjs` 之每連線狀態 `st`)
-
-- **規則**:`maxInflightPerConn` 計入處理中之 `execute`(至 `pm` 落定)與驗證中之 `push`(至 `verifyConn` 完成);超過回 `too many pending` 並 trace `over-budget {scope:'inflight'}`;同一連線重複之在途 id 為 `protocol error`(計違規).請求被取消後仍占名額至 `pm` 落定(刻意:限制同時執行之處理函數數).回覆之送出握柄存於 `st.replies`,收到該 id 之 `cancel` 即停止送出(trace `reply-dropped`);驗證中之 `push` 被取消者驗證完成後只回 ack 不交 `clientPush`.收片封套之 `id` 須等於片之 `meta.id`(`cancel` 除外).
-- **盤點**:`git grep -n "maxInflightPerConn\|st.inflight\|st.replies" -- src/WConversiServer.mjs`.
-- **測試**:`test/api-edge.test.mjs`(在途上限、push 驗證中取消)、`test/api-failure.test.mjs`(取消、逾時).
-
-## R11 監聽者派發(單一擁有者:`src/listeners.mjs`)
-
-- **規則**:兩端對使用者監聽者之呼叫一律經 `getListenerEntries` 取當下之全部監聽者(保留 `once`、`context`),再逐一以 `callListenerEntry` 呼叫並各自隔離(一個拋錯不影響其他;回傳 thenable 之 rejection 標記已處理);`once` 者呼叫前先移除;`this` 為註冊時之 context(預設為 wo).不得直接 `listeners()` 後自呼(會失去 `once` 與 `this`).
-- **盤點**:`git grep -n "getListenerEntries\|callListenerEntry\|\.listeners(" -- src` → 站點:兩端之 `emitSafe`/`emitSafeD`、伺服器之 `dispatchExecute`;`.listeners(` 應為 0(`listeners.mjs` 之退路除外).
-- **判準**:已套=所有使用者事件經此二函數;未套=任何以 `emit` 或 `listeners()` 直接呼叫使用者監聽者之處.
-- **測試**:`test/unit-guard.test.mjs`(內部結構之單一與陣列形、前綴、退回 `listeners()`、once 於呼叫前移除、Promise 之 reject 被吞)、`test/api-edge.test.mjs`(`once` 與 `this`,經真 socket).
-
-## R12 建置入口之匯出(`src/WConversiServer.mjs`、`src/WConversiClient.mjs`、`src/WConversiCore.mjs`)
-
-- **規則**:`toolg/gDistRollup.mjs` 以 `src/W*.mjs` 各為一個建置入口,每個入口之匯出只用一種形式(對應 w-package-tools R29:`umd`／`iife`／`cjs`／`amd` 之入口同時有 default 與具名匯出即建置失敗).兩個建構子入口模組**只有 `default` 匯出**,供測試之 `parseOpt` 掛為預設匯出之靜態屬性;理由:入口另有具名匯出時,UMD 之 `module.exports`(瀏覽器為全域值)是 `{ default, … }` 物件而非建構子,`package.json` 之 `main` 與瀏覽器用法 `new window['w-conversi-client'](…)` 即拋錯;測試以 `src/` 引用故不會發現.函數組入口 `WConversiCore.mjs` **只有具名匯出、無 `default`**(不另組聚合物件;整組以 `import * as` 取用).
-- **盤點**:`git grep -n "^export" -- src/WConversiServer.mjs src/WConversiClient.mjs` → 各恰一行 `export default`;`git grep -n "export default" -- src/WConversiCore.mjs` → 0 筆.
-- **測試**:`test/unit-entry.test.mjs`、`test/unit-assembler.test.mjs`(整組之成員恰為具名匯出).
+- **規則**:`toolg/gDistRollup.mjs` 以 `src/W*.mjs` 各為一個建置入口,每個入口之匯出只用一種形式(對應 w-package-tools R29:`umd`／`iife`／`cjs`／`amd` 之入口同時有 default 與具名匯出即建置失敗).兩個建構子入口模組**只有 `default` 匯出**,供測試之 `parseOpt` 掛為預設匯出之靜態屬性;理由:入口另有具名匯出時,UMD 之 `module.exports`(瀏覽器為全域值)是 `{ default, … }` 物件而非建構子,`package.json` 之 `main` 與瀏覽器用法 `new window['w-conversi-client'](…)` 即拋錯;測試以 `src/` 引用故不會發現.`w-convercr` 由 rollup 打包進 UMD(不列 external);`@hapi/hapi`、`@hapi/inert`、`socket.io`、`events` 為 external.
+- **盤點**:`git grep -n "^export" -- src/WConversiServer.mjs src/WConversiClient.mjs` → 各恰一行 `export default`;`git grep -n "encodeEnvelope\|decodeEnvelope\|createAssembler\|sendChunks\|authSecrets\|getListenerEntries" -- src` → 0 筆(核心邏輯不得於本套件重寫).
+- **測試**:`test/unit-entry.test.mjs`;建置到暫存夾後載入伺服端與瀏覽器端 UMD 各往返一次(見 state.md 之驗證紀錄).
 
 ## 破壞性變更紀錄
 
 - 2026-12-08:協定 2(與先前各版不互通),版本號維持 1.0.94;對照表見 README〈Breaking changes〉.
+- 2026-12-15:協定與會期核心改用 `w-convercr`,本套件不再提供 `src/WConversiCore.mjs` 與 `src/listeners.mjs`(核心之匯入改由 `w-convercr` 取得);行為改變見 README〈Breaking changes〉〈Upgrade Notes〉.

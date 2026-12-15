@@ -266,7 +266,7 @@ function createTracker() {
             //先等伺服器看到客戶端之斷線再stop: 兩端之disconnect封包交錯時, socket.io伺服器對已移除之namespace封包會由伺服器端關閉engine連線,
             //輪詢傳輸於無待回應之GET時因此留下engine.io內部30秒之計時器(polling.js closeTimeout; 上游行為, 見sgud經驗)
             for (let s of servers) {
-                if (s.conn && s.conn.ids.length > 0) {
+                if (s.conn && s.conn.ids.length > 0 && !s.traces.evs.some((e) => e.type === 'stop')) { //案內已stop者不再發connChange, 無可等
                     try {
                         await waitConns(s, (ids) => ids.length === 0, 5000)
                     }

@@ -1,5 +1,5 @@
 import assert from 'assert'
-import { encodeEnvelope } from '../src/WConversiCore.mjs'
+import { encodeEnvelope } from 'w-convercr/src/WConvercr.mjs'
 import { startServer, openClient, createTracker, onHttpRequest } from './tools/harness.mjs'
 
 

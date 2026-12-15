@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConversiClient.html">WConversiClient</a><ul class='methods'><li data-type='method'><a href="WConversiClient.html#.close">close</a></li><li data-type='method'><a href="WConversiClient.html#.execute">execute</a></li><li data-type='method'><a href="WConversiClient.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiClient.html#.push">push</a></li></ul></li><li><a href="WConversiServer.html">WConversiServer</a><ul class='methods'><li data-type='method'><a href="WConversiServer.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiServer.html#.pushAll">pushAll</a></li><li data-type='method'><a href="WConversiServer.html#.pushTo">pushTo</a></li><li data-type='method'><a href="WConversiServer.html#.stop">stop</a></li></ul></li></ul><h3>Global</h3><ul><li><a href="global.html#callListenerEntry">callListenerEntry</a></li><li><a href="global.html#getListenerEntries">getListenerEntries</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConversiClient.html">WConversiClient</a><ul class='methods'><li data-type='method'><a href="WConversiClient.html#.close">close</a></li><li data-type='method'><a href="WConversiClient.html#.execute">execute</a></li><li data-type='method'><a href="WConversiClient.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiClient.html#.push">push</a></li></ul></li><li><a href="WConversiServer.html">WConversiServer</a><ul class='methods'><li data-type='method'><a href="WConversiServer.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiServer.html#.pushAll">pushAll</a></li><li data-type='method'><a href="WConversiServer.html#.pushTo">pushTo</a></li><li data-type='method'><a href="WConversiServer.html#.stop">stop</a></li></ul></li></ul><h3>Global</h3><ul><li><a href="global.html#attachPacketGuard">attachPacketGuard</a></li></ul>
     
 </nav>
 
@@ -76,16 +76,18 @@
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>建立SocketIO使用者(Node.js與Browser)端物件(協定版本2; 與1.x不互通)</p>
 <p>身分: 每次(重)連線之握手與每則請求(execute、push)前呼叫opt.getToken, 以<code>${tokenType} ${token}</code>為authorization送出; 由伺服器之verifyConn判定(見WConversiServer).
-身分驗證責任: 本套件不驗證token, 只於各關卡呼叫使用方注入之函數; 驗證由伺服器端使用方完整負責(見WConversiServer).</p>
-<p>Node.js請以src版引用(import WConversiClient from 'w-conversi/src/WConversiClient.mjs'); dist之w-conversi-client.umd.js為瀏覽器版.</p>
-<p>斷線: 當下尚未落定之execute、push一律reject'disconnected'(傳輸中斷與伺服器主動斷線同; 不於重連後補送).
-伺服器主動斷線(stop、協定違規)時另發error('disconnected by server')且不再自動重連, 其後之呼叫reject'disconnected by server'.</p></li></ul></dd>
+身分驗證責任: 本套件不驗證token, 只於各關卡呼叫使用方注入之函數; 驗證由伺服器端使用方完整負責(見WConversiServer).
+握手被伺服器拒絕(permission denied)後本物件永久關閉且不再自動重試, 換權杖後須另建用戶端.</p>
+<p>Node.js請以src版引用(import WConversiClient from 'w-conversi/src/WConversiClient.mjs'); dist之w-conversi-client.umd.js為瀏覽器版.
+協定與會期(分片與組裝、握手、呼叫、取消、逾時、資源上限、監聽者隔離、診斷遮罩)由w-convercr提供, 本類別只管理傳輸(socket.io-client、握手時取權杖、重連、封包守門).</p>
+<p>斷線: 傳輸中斷時已送出任一片之execute、push reject'disconnected'(不於重連後補送), 尚在等候握手(伺服器hello)之呼叫跨重連保留至其自身逾時、signal或永久關閉.
+伺服器主動斷線(stop、協定違規)時發error('disconnected by server')、不再自動重連, 在途、排隊與其後之呼叫皆reject'disconnected by server'.</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConversiClient.mjs.html">WConversiClient.mjs</a>, <a href="WConversiClient.mjs.html#line224">line 224</a>
+        <a href="WConversiClient.mjs.html">WConversiClient.mjs</a>, <a href="WConversiClient.mjs.html#line144">line 144</a>
     </li></ul></dd>
     
 
@@ -405,7 +407,7 @@ wo.on('error', function(msg) {
                 </td>
             
 
-            <td class="description last"><p>輸入token類型字串</p></td>
+            <td class="description last"><p>輸入token類型字串，空字串或只含空白者視為未給</p></td>
         </tr>
 
     
@@ -445,7 +447,7 @@ wo.on('error', function(msg) {
                 </td>
             
 
-            <td class="description last"><p>輸入socket.io-client設定，只取transports、reconnection、reconnectionAttempts、reconnectionDelay、reconnectionDelayMax、randomizationFactor、timeout、extraHeaders、withCredentials(複製後交出)；auth、parser、path、forceNew、autoConnect由本套件管理，給了忽略</p></td>
+            <td class="description last"><p>輸入socket.io-client設定，只取transports、reconnection、reconnectionAttempts、reconnectionDelay、reconnectionDelayMax、randomizationFactor、timeout、extraHeaders、withCredentials(複製後交出)；auth、parser、path、forceNew、autoConnect由本套件管理，給了忽略；reconnection為false者於傳輸中斷即永久關閉(發error('disconnected')，其後之呼叫reject'disconnected'，須另建用戶端)</p></td>
         </tr>
 
     
@@ -801,7 +803,7 @@ wo.on('error', function(msg) {
                 </td>
             
 
-            <td class="description last"><p>輸入觀察回調(e)=&gt;{}，type為'send-chunk'、'ack'、'ack-timeout'、'execute-timeout'、'partial-expired'、'protocol-violation'、'over-budget'，不含資料值</p></td>
+            <td class="description last"><p>輸入觀察回調(e)=&gt;{}，type為'send-chunk'、'ack'、'ack-timeout'、'execute-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'hello-timeout'，不含資料值</p></td>
         </tr>
 
     
@@ -952,7 +954,7 @@ wo.on('error', function(msg) {
 
         
 <div class="param-desc">
-    <p>回傳通訊物件wo(evem)，具execute()、push()、close()，事件connOpen、connClose、connReconnect、serverPush、error</p>
+    <p>回傳通訊物件wo(evem)，具execute()、push()、close()，事件connOpen(握手完成、可呼叫時)、connClose、connReconnect、serverPush、error</p>
 </div>
 
 
@@ -1010,13 +1012,13 @@ wo.on('error', function(msg) {
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>關閉(恆resolve): 停止重連、斷線、在途以disconnected reject、清除計時器</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>關閉(恆resolve): 停止重連、斷線、在途與排隊之呼叫以disconnected reject、清除計時器</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConversiClient.mjs.html">WConversiClient.mjs</a>, <a href="WConversiClient.mjs.html#line890">line 890</a>
+        <a href="WConversiClient.mjs.html">WConversiClient.mjs</a>, <a href="WConversiClient.mjs.html#line386">line 386</a>
     </li></ul></dd>
     
 
@@ -1124,7 +1126,7 @@ wo.on('error', function(msg) {
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConversiClient.mjs.html">WConversiClient.mjs</a>, <a href="WConversiClient.mjs.html#line847">line 847</a>
+        <a href="WConversiClient.mjs.html">WConversiClient.mjs</a>, <a href="WConversiClient.mjs.html#line354">line 354</a>
     </li></ul></dd>
     
 
@@ -1451,13 +1453,14 @@ wo.on('error', function(msg) {
     
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>解析客戶端之opt(供WConversiClient與測試使用; 不改寫opt)</p>
-<p>同步throw只限: 已移除之鍵(strSplitLength、token)給了值. 其餘鍵給了而無效時取預設(opt.debug為true時警告, 不含值).</p></li></ul></dd>
+<p>同一個讀取器先交w-convercr之readSessionOpt(會期共用鍵), 再讀傳輸專屬之鍵(url、pathPolling、ioSettings), 每鍵只讀一次.
+同步throw只限: 已移除之鍵(strSplitLength、token)給了值. 其餘鍵給了而無效時取預設(opt.debug為true時警告, 不含值).</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConversiClient.mjs.html">WConversiClient.mjs</a>, <a href="WConversiClient.mjs.html#line83">line 83</a>
+        <a href="WConversiClient.mjs.html">WConversiClient.mjs</a>, <a href="WConversiClient.mjs.html#line34">line 34</a>
     </li></ul></dd>
     
 
@@ -1627,7 +1630,7 @@ wo.on('error', function(msg) {
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConversiClient.mjs.html">WConversiClient.mjs</a>, <a href="WConversiClient.mjs.html#line866">line 866</a>
+        <a href="WConversiClient.mjs.html">WConversiClient.mjs</a>, <a href="WConversiClient.mjs.html#line370">line 370</a>
     </li></ul></dd>
     
 
@@ -1970,7 +1973,7 @@ wo.on('error', function(msg) {
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 15:10:01 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 15 2026 22:19:33 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

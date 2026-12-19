@@ -1,14 +1,14 @@
 {
   "name": "w-conversi",
-  "version": "1.0.105",
+  "version": "1.0.106",
   "description": "以socket.io提供前後端函數執行、廣播與交付之通訊器",
   "main": "dist/w-conversi-server.umd.js",
   "dependencies": {
     "@hapi/hapi": "^21.4.14",
     "socket.io": "^4.8.4",
     "socket.io-client": "^4.8.4",
-    "w-convercr": "^1.0.5",
-    "wsemi": "^1.9.118"
+    "w-convercr": "^1.0.6",
+    "wsemi": "^1.9.119"
   },
   "devDependencies": {
     "@hapi/inert": "^7.1.3",

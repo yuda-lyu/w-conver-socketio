@@ -52,7 +52,7 @@ describe('api-cors', function() {
         assert.strictEqual((await handshake(s2.port, 'http://c.example')).acao, undefined)
     })
 
-    it('false、[]、空字串、只含空字串之陣列 → 停用(無標頭、無error; 同w-converhp); null視同未給', async function() {
+    it('false、[]、空字串、只含空字串之陣列 → 停用(無標頭、無error; 同w-conver-hapi); null視同未給', async function() {
         for (let v of [false, [], '', ['', ''], null]) {
             let s = tk.server(await startServer({ corsOrigins: v }))
             assert.strictEqual((await handshake(s.port, 'http://a.example')).acao, undefined, JSON.stringify(v))

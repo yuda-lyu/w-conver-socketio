@@ -1,6 +1,6 @@
 import assert from 'assert'
 import ioClient from 'socket.io-client'
-import { encodeEnvelope } from 'w-convercr/src/WConvercr.mjs'
+import { encodeEnvelope } from 'w-conver-core/src/WConvercr.mjs'
 import { startServer, startRawServer, openClient, newClient, createTracker, waitEvent, waitConns } from './tools/harness.mjs'
 import { snapshotProto } from './tools/chunkVectors.mjs'
 

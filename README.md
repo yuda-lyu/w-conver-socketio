@@ -1,22 +1,22 @@
-# w-conversi
+# w-conver-socketio
 An operator for socket.io in nodejs and browser.
 
 ![language](https://img.shields.io/badge/language-JavaScript-orange.svg) 
-[![npm version](http://img.shields.io/npm/v/w-conversi.svg?style=flat)](https://npmjs.org/package/w-conversi) 
-[![license](https://img.shields.io/npm/l/w-conversi.svg?style=flat)](https://npmjs.org/package/w-conversi) 
-[![npm download](https://img.shields.io/npm/dt/w-conversi.svg)](https://npmjs.org/package/w-conversi) 
-[![npm download](https://img.shields.io/npm/dm/w-conversi.svg)](https://npmjs.org/package/w-conversi) 
-[![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-conversi.svg)](https://www.jsdelivr.com/package/npm/w-conversi)
+[![npm version](http://img.shields.io/npm/v/w-conver-socketio.svg?style=flat)](https://npmjs.org/package/w-conver-socketio) 
+[![license](https://img.shields.io/npm/l/w-conver-socketio.svg?style=flat)](https://npmjs.org/package/w-conver-socketio) 
+[![npm download](https://img.shields.io/npm/dt/w-conver-socketio.svg)](https://npmjs.org/package/w-conver-socketio) 
+[![npm download](https://img.shields.io/npm/dm/w-conver-socketio.svg)](https://npmjs.org/package/w-conver-socketio) 
+[![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-conver-socketio.svg)](https://www.jsdelivr.com/package/npm/w-conver-socketio)
 
 ## 定位
 以socket.io提供前後端函數執行、廣播與交付之通訊器
 
-本套件為**socket.io轉接層**:只負責傳輸(HTTP/Hapi、socket.io、重連、封包守門、握手時之`verifyConn`呼叫與停止時之拆除).協定與會期核心(封套、分片與組裝、握手協商、請求與回覆、推送、取消、逾時、資源上限、違規處置、監聽者隔離、診斷遮罩)由共用套件[`w-convercr`](https://github.com/yuda-lyu/w-convercr)負責,本套件不含第二份實作;換用其他傳輸(如`w-converws`)者共用同一個核心.核心之函數(`encodeEnvelope`、`createAssembler`、`sendChunks`、`ERR_CODES`等)請改由`w-convercr/src/WConvercr.mjs`匯入(見〈Upgrade Notes〉).
+本套件為**socket.io轉接層**:只負責傳輸(HTTP/Hapi、socket.io、重連、封包守門、握手時之`verifyConn`呼叫與停止時之拆除).協定與會期核心(封套、分片與組裝、握手協商、請求與回覆、推送、取消、逾時、資源上限、違規處置、監聽者隔離、診斷遮罩)由共用套件[`w-conver-core`](https://github.com/yuda-lyu/w-conver-core)負責,本套件不含第二份實作;換用其他傳輸(如`w-conver-ws`)者共用同一個核心.核心之函數(`encodeEnvelope`、`createAssembler`、`sendChunks`、`ERR_CODES`等)請改由`w-conver-core/src/WConvercr.mjs`匯入(見〈Upgrade Notes〉).
 
 ## 何時用 / 不適用
 - 適用:瀏覽器或Node.js前端呼叫Node.js伺服端函數(`execute`),並接收伺服端之推送(`pushAll`、`pushTo`)
 - 適用:網路環境可能擋WebSocket,需要socket.io之長輪詢退路;大型資料以二進位分片、視窗送出並回報進度
-- 不適用:只需原生WebSocket請用`w-converws`;一次性HTTP請求或大檔上傳下載請用`w-converhp`
+- 不適用:只需原生WebSocket請用`w-conver-ws`;一次性HTTP請求或大檔上傳下載請用`w-conver-hapi`
 - 不適用:只需把伺服端函數映射到前端呼叫,可用`w-comor-socketio`
 - 不適用:本套件不驗證token,身分驗證由使用方之`verifyConn`完整負責(見〈身分驗證責任〉)
 
@@ -31,23 +31,23 @@ An operator for socket.io in nodejs and browser.
 <!-- wpt:api:end -->
 
 ## Parts
-`w-conversi` includes 2 parts: 
-* `w-conversi-server`: for nodejs server(`src/WConversiServer.mjs`)
-* `w-conversi-client`: for nodejs(`src/WConversiClient.mjs`) and browser(`dist/w-conversi-client.umd.js`) client
+`w-conver-socketio` includes 2 parts: 
+* `w-conver-socketio-server`: for nodejs server(`src/WConversiServer.mjs`)
+* `w-conver-socketio-client`: for nodejs(`src/WConversiClient.mjs`) and browser(`dist/w-conversi-client.umd.js`) client
 
-The transport-agnostic core of protocol 2(serialize, chunk, assemble, windowed send, sessions) is provided by `w-convercr`(`import { … } from 'w-convercr/src/WConvercr.mjs'`); `w-conversi` no longer exports it.
+The transport-agnostic core of protocol 2(serialize, chunk, assemble, windowed send, sessions) is provided by `w-conver-core`(`import { … } from 'w-conver-core/src/WConvercr.mjs'`); `w-conver-socketio` no longer exports it.
 
 ## Installation
 
 ### Using npm(ES6 module):
 ```alias
-npm i w-conversi
+npm i w-conver-socketio
 ```
 
-#### Example for w-conversi-server:
-> **Link:** [[dev source code](https://github.com/yuda-lyu/w-conversi/blob/master/srv.mjs)]
+#### Example for w-conver-socketio-server:
+> **Link:** [[dev source code](https://github.com/yuda-lyu/w-conver-socketio/blob/master/srv.mjs)]
 ```alias
-import WConversiServer from 'w-conversi/src/WConversiServer.mjs'
+import WConversiServer from 'w-conver-socketio/src/WConversiServer.mjs'
 
 let wo = new WConversiServer({
     port: 8080, //預設只綁定 127.0.0.1; 需對外服務者明給 host: '0.0.0.0'
@@ -82,10 +82,10 @@ let r = await wo.pushAll({ text: 'server push hi', data: new Uint8Array([66, 97,
 await wo.stop()
 ```
 
-#### Example for w-conversi-client:
-> **Link:** [[dev source code](https://github.com/yuda-lyu/w-conversi/blob/master/scla.mjs)]
+#### Example for w-conver-socketio-client:
+> **Link:** [[dev source code](https://github.com/yuda-lyu/w-conver-socketio/blob/master/scla.mjs)]
 ```alias
-import WConversiClient from 'w-conversi/src/WConversiClient.mjs' //Node.js請用src版; dist之用戶端為瀏覽器版
+import WConversiClient from 'w-conver-socketio/src/WConversiClient.mjs' //Node.js請用src版; dist之用戶端為瀏覽器版
 
 let wo = new WConversiClient({
     url: 'http://127.0.0.1:8080',
@@ -123,13 +123,13 @@ await wo.close()
 
 ### In a browser(UMD module):
 
-Add script for w-conversi-client.
+Add script for w-conver-socketio-client.
 ```alias
-<script src="https://yuda-lyu.github.io/w-conversi/dist/w-conversi-client.umd.js"></script>
+<script src="https://yuda-lyu.github.io/w-conver-socketio/dist/w-conversi-client.umd.js"></script>
 ```
 
-#### Example for w-conversi-client:
-> **Link:** [[dev source code](https://github.com/yuda-lyu/w-conversi/blob/master/web.html)]
+#### Example for w-conver-socketio-client:
+> **Link:** [[dev source code](https://github.com/yuda-lyu/w-conver-socketio/blob/master/web.html)]
 ```alias
 let WConversiClient = window['w-conversi-client']
 let wo = new WConversiClient({
@@ -155,8 +155,8 @@ wo.execute('add', { p1: 1, p2: 2 })
 伺服端與Node.js用戶端寫在同一支程式(以系統配發之埠啟動, 埠由`funLog`之`'listening'`取得).Node.js用戶端請匯入`src`版:`dist`之用戶端為瀏覽器版.
 
 ```alias
-import WConversiServer from 'w-conversi/src/WConversiServer.mjs'
-import WConversiClient from 'w-conversi/src/WConversiClient.mjs'
+import WConversiServer from 'w-conver-socketio/src/WConversiServer.mjs'
+import WConversiClient from 'w-conver-socketio/src/WConversiClient.mjs'
 
 //伺服端
 let port = null
@@ -195,7 +195,7 @@ await wos.stop()
 - 診斷細節(`funLog`、`logDetail`)以該請求之token(`tokenType`之後至少4字元者)為秘密遮罩;`pm.reject`之值亦同.
 
 ### 失敗通道
-- 詞彙以`w-convercr`之`ERR_CODES`為準(`import { ERR_CODES } from 'w-convercr/src/WConvercr.mjs'`);reject值、`error`事件值與`connClose`之`reason`皆屬其中,本套件不增列(例外:`corsOrigins`無效時之`error`警告字串,見`opt.corsOrigins`;以及使用方自行給出之值——伺服器`pm.reject`之值[遮罩後]、`{ signal }`之`signal.reason`——原樣或遮罩後交給呼叫者,不屬固定詞彙).
+- 詞彙以`w-conver-core`之`ERR_CODES`為準(`import { ERR_CODES } from 'w-conver-core/src/WConvercr.mjs'`);reject值、`error`事件值與`connClose`之`reason`皆屬其中,本套件不增列(例外:`corsOrigins`無效時之`error`警告字串,見`opt.corsOrigins`;以及使用方自行給出之值——伺服器`pm.reject`之值[遮罩後]、`{ signal }`之`signal.reason`——原樣或遮罩後交給呼叫者,不屬固定詞彙).
 - 用戶端`execute`、`push`:成功resolve任何值(含`0`、`false`、`''`、`null`);失敗reject固定詞彙`'disconnected'`、`'disconnected by server'`、`'timeout'`、`'permission denied'`、`'message too large'`、`'too many pending'`、`'server busy'`、`'partial expired'`、`'no handler'`、`'handler error'`、`'protocol error'`、`'protocol version mismatch'`、`'getToken failed'`、`'invalid …: …'`(參數無效),或伺服器`pm.reject`之值(遮罩後);以`{ signal }`中止者reject該`signal.reason`.
 - 斷線:傳輸中斷時,已送出任一片之`execute`、`push` reject `'disconnected'`(不於重連後補送),用戶端自動重連;尚在等候握手(伺服器hello)之呼叫保留至重連後送出(各受自身`timeout`、`signal`約束).不會再重連者(`ioSettings.reconnection`為`false`,或重連次數耗盡)視為終止:排隊與其後之呼叫皆reject `'disconnected'`,用戶端發一次`error('disconnected')`,須另建用戶端.伺服器主動斷線(`stop()`、片段或封套之協定違規累計3次)時,在途、排隊與其後之呼叫皆reject `'disconnected by server'`,用戶端另發`error('disconnected by server')`、`connClose`之`reason`為`'disconnected by server'`,且不再自動重連(須另建用戶端);socket.io封包本身不合(見〈Breaking changes〉#11)者,伺服器直接中斷傳輸,用戶端視同傳輸中斷而重連.握手被拒(`'permission denied'`)後用戶端永久關閉、不再自動重試(見〈Upgrade Notes〉).`close()`後之呼叫reject `'disconnected'`(用戶端已因伺服器主動斷線而永久關閉者,其後之`close()`不改寫既有之終態,呼叫仍reject `'disconnected by server'`).
 - 邊界:①`stop()`只通知已完成握手(已有連線會期)之用戶端;尚在握手中(`verifyConn`之結果未出)之用戶端收不到通知,與網路中斷同樣持續重試,停止期間才落定之握手結果以中斷傳輸收尾(不送`'permission denied'`,否則用戶端會永久關閉),故伺服器重啟後可自動重新連上.②`connReconnect`於socket.io之重連事件(傳輸重新連上)即發,早於伺服端hello;呼叫於hello完成後才送出.③單一片之ack逾時(`ackTimeoutMs`)時,已交給傳輸之位元組無從收回,核心以異常中斷(`terminate`)整條連線,同連線其他在途呼叫一併reject `'disconnected'`,用戶端自動重連(改前只有該則呼叫得`'timeout'`;見〈Breaking changes〉#14).
@@ -211,7 +211,7 @@ await wos.stop()
 - 已拒收(`too many pending`、`server busy`等)訊息之後續片,片數與原片相同且`seq < total`者回原碼且不計違規(每id至多16片);其餘照常檢查.
 - 伺服器`maxInflightPerConn`(每連線,預設64)為兩項上限:**請求名額**——`execute`自收到起占用一個名額,至其回覆之全部片段獲對端ack(或被取消、ack逾時、連線結束)才釋放,監聽者落定`pm`並不釋放;故慢速連線(遲遲不ack回覆)可能使新請求得`'too many pending'`(預期之背壓,可稍後重試或調高`maxInflightPerConn`).請求被取消(逾時、`signal`)後,處理函數未落定前仍占名額,以限制同時執行之處理函數數;客戶端`push`(無回覆)驗證通過並回ack即釋放.**外送上限**——`pushAll`、`pushTo`於該連線之外送(含傳送中之回覆)達此數時以`'server busy'`落定;回覆本身不因此被拒.
 - 兩端對端hello之`chunkBytes`須為16384～1048576,不合者`'protocol version mismatch'`.socket.io無獨立之客戶端hello,故客戶端於握手`auth`另帶己方`chunkBytes`,伺服端以不超過它之片長外送(舊客戶端不送者,伺服端用己方片長).
-- 其餘上限(`maxMessageBytes`、`maxPendingPerConn`、`maxPendingBytesPerConn`、`maxPendingBytesTotal`、`window`、`ackTimeoutMs`、`partialTtlMs`)與惡意輸入之處置見`w-convercr`之README〈資源上限與惡意輸入〉.
+- 其餘上限(`maxMessageBytes`、`maxPendingPerConn`、`maxPendingBytesPerConn`、`maxPendingBytesTotal`、`window`、`ackTimeoutMs`、`partialTtlMs`)與惡意輸入之處置見`w-conver-core`之README〈資源上限與惡意輸入〉.
 
 ### 值之往返
 序列化為wsemi obj2u8arr(2026-12-08實測):`0`、`false`、`''`、`null`、`{}`、`[]`與`Uint8Array`(直接、為物件屬性值或陣列元素)原樣往返;值為`undefined`之鍵消失;`NaN`、`±Infinity`成`null`;`-0`成`0`;`Date`成ISO字串;`Error`成`'Error: 訊息'`;`BigInt`與循環參照為`'invalid input: must be serializable'`.
@@ -222,25 +222,25 @@ await wos.stop()
 
 ## Breaking changes
 
-### 自1.0.101升級(改用共用核心`w-convercr`)
+### 自1.0.101升級(改用共用核心`w-conver-core`)
 線上協定(協定2:事件`wcv:hello`、`wcv:c`、`wcv:err`、封套、片標頭)與兩個類別之opt、成員、事件不變,**新舊版可互通**(舊用戶端連新伺服端、新用戶端連舊伺服端,小訊息、多片大訊息、取消、逾時、推送、權杖不過皆通過;唯兩端`chunkBytes`不同時之限制見〈Upgrade Notes〉).以下為可觀察之改變:
 
 | # | 改前(1.0.101) | 改後 |
 |---|---|---|
 | 1 | `connOpen`於socket連上即發 | 握手完成(收到伺服端hello)後才發;呼叫於此時才送出 |
-| 2 | 伺服器`stop()`時在途呼叫reject `'disconnected'` | reject `'disconnected by server'`;詞彙以`w-convercr`之`ERR_CODES`為準 |
+| 2 | 伺服器`stop()`時在途呼叫reject `'disconnected'` | reject `'disconnected by server'`;詞彙以`w-conver-core`之`ERR_CODES`為準 |
 | 3 | 握手被拒(`'permission denied'`)後用戶端仍自動重試 | 用戶端永久關閉、不再重試;換權杖須另建用戶端 |
 | 4 | 對端hello之`chunkBytes`不檢查範圍 | 須為16384～1048576,不合者`'protocol version mismatch'` |
 | 5 | 伺服端請求名額於處理函數落定即釋放;推送無外送上限 | 請求名額計至回覆送達(對端ack)才釋放,慢速連線可能得`'too many pending'`;`pushAll`/`pushTo`達外送上限者`'server busy'` |
 | 6 | `tokenType`為空字串或只含空白時,授權字串以空白起頭(`' <token>'`) | 視為未給,用`'Bearer'` |
-| 7 | 遠端拋出之內部錯誤可能使行程結束或外流原文 | 一律隔離並遮罩(依`w-convercr`規則帳本) |
+| 7 | 遠端拋出之內部錯誤可能使行程結束或外流原文 | 一律隔離並遮罩(依`w-conver-core`規則帳本) |
 | 8 | `connClose`之`reason`為socket.io原字串(`'io server disconnect'`、`'transport close'`等) | 取`ERR_CODES`詞彙(`'disconnected'`、`'disconnected by server'`) |
 | 9 | 傳輸中斷(非伺服器主動)時,尚在等候hello之呼叫reject `'disconnected'` | 會自動重連者保留至重連後送出(各受自身`timeout`、`signal`約束);停用重連者仍reject `'disconnected'` |
 | 10 | 伺服器主動斷線、`stop()`、協定違規累計3次時,排隊中之呼叫reject `'disconnected'` | 在途、排隊與其後之呼叫一律`'disconnected by server'` |
 | 11 | 封包守門(socket.io封包標頭不合)一次違規即斷線,`onTrace`為單一`{ type:'protocol-violation', code:'packet', count:3 }` | 守門與核心共用同一違規計數:一次違規計3次,`onTrace`為`protocol-violation`之`code:'protocol error'`、`count`依序1、2、3,斷線並發一則`error('protocol error')`;握手通過前(尚無會期)者只發`error('protocol error')`並斷線,無`onTrace`事件;斷線行為不變 |
 | 12 | `clientPush`之`ctx`為`{ clientId, mode }` | 為`{ clientId, address, mode }`(新增`address`) |
-| 13 | `src/WConversiCore.mjs`、`src/listeners.mjs`、`dist/w-conversi-core.umd.js`匯出 | **移除**;核心改由`w-convercr`匯入,本套件不留轉出檔 |
-| 14 | 單一片ack逾時(`ackTimeoutMs`)只使該則呼叫reject `'timeout'`,連線不受影響 | 已交給傳輸之位元組無從收回,核心以異常中斷整條連線:該則呼叫reject `'timeout'`,同連線其他在途呼叫reject `'disconnected'`,用戶端自動重連(核心政策,`w-convercr`規則帳本R-CR-10) |
+| 13 | `src/WConversiCore.mjs`、`src/listeners.mjs`、`dist/w-conversi-core.umd.js`匯出 | **移除**;核心改由`w-conver-core`匯入,本套件不留轉出檔 |
+| 14 | 單一片ack逾時(`ackTimeoutMs`)只使該則呼叫reject `'timeout'`,連線不受影響 | 已交給傳輸之位元組無從收回,核心以異常中斷整條連線:該則呼叫reject `'timeout'`,同連線其他在途呼叫reject `'disconnected'`,用戶端自動重連(核心政策,`w-conver-core`規則帳本R-CR-10) |
 | 15 | `verifyConn`之引數物件可寫 | 引數物件為凍結物件(`apiType`、`authorization`、`query`、`headers`、`address`唯讀);改寫它者於嚴格模式(ES模組)拋錯,拋錯視為驗證失敗(`'permission denied'`),非嚴格模式靜默無效 |
 | 16 | 對端之非成功ack:`ok`不為`true`且`code`屬`ACK_CODES`者即以該`code`落定 | 核心較嚴:須`ok === false`且`code`屬`ACK_CODES`,`ok`缺漏或非布林者為`'protocol error'`;本套件兩端皆經核心送出,新舊版互通不受影響 |
 | 17 | 停用重連(`ioSettings.reconnection:false`)之用戶端於傳輸中斷後不發`error`,其後之呼叫等到自身逾時(`timeout:0`則永不落定) | 視為終止:發一次`error('disconnected')`,其後之呼叫立即reject `'disconnected'`;須另建用戶端 |
@@ -269,7 +269,7 @@ await wos.stop()
 
 ### Upgrade Notes
 - 自建伺服器預設只綁定`127.0.0.1`(只接受本機連線);需對外服務者明給 `host: '0.0.0.0'`.
-- **核心改由`w-convercr`匯入**:`w-conversi/src/WConversiCore.mjs`與`w-conversi/src/listeners.mjs`已移除,不提供轉出;原自它們取用`encodeEnvelope`、`decodeEnvelope`、`createAssembler`、`sendChunks`、`PROTOCOL_VERSION`、`MIN_CHUNK_BYTES`、`ACK_CODES`等者,改`import { … } from 'w-convercr/src/WConvercr.mjs'`(具名匯出,無default).`WConversiServer`、`WConversiClient`之入口不變.
+- **核心改由`w-conver-core`匯入**:`w-conver-socketio/src/WConversiCore.mjs`與`w-conver-socketio/src/listeners.mjs`已移除,不提供轉出;原自它們取用`encodeEnvelope`、`decodeEnvelope`、`createAssembler`、`sendChunks`、`PROTOCOL_VERSION`、`MIN_CHUNK_BYTES`、`ACK_CODES`等者,改`import { … } from 'w-conver-core/src/WConvercr.mjs'`(具名匯出,無default).`WConversiServer`、`WConversiClient`之入口不變.
 - **握手被拒後不再自動重試**:伺服器`verifyConn`於握手(`apiType:'connect'`)拒絕時,用戶端收到`'permission denied'`、發`error('permission denied')`並永久關閉,其後之呼叫皆reject `'permission denied'`.換權杖後須另建用戶端(`new WConversiClient(...)`);只靠`getToken`回傳新值不會重連.
 - **未給`verifyConn`時,全部連線與請求一律放行**:無任何身分檢查.生產環境務必給`verifyConn`並於上層控管存取.
 - `connClose`之`reason`改為`ERR_CODES`詞彙(`'disconnected'`、`'disconnected by server'`),判斷原socket.io字串(`'io server disconnect'`、`'transport close'`)者須改.
@@ -280,4 +280,4 @@ await wos.stop()
 - `verifyConn`之引數物件為凍結物件(Breaking changes #15);`pm.reject`之值與`signal.reason`不屬`ERR_CODES`(見〈失敗通道〉).
 
 ## Documentation
-To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-conversi/WConversiServer.html).
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-conver-socketio/WConversiServer.html).

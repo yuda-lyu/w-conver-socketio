@@ -4,7 +4,7 @@ import checkPacket, { MAX_VIOLATIONS, attachPacketGuard } from '../src/packetGua
 
 //本檔對應規則帳本 R2(封包守門: BINARY_EVENT 之附件數恰為 1、事件名為 'wcv:c'、無 BINARY_ACK、只用預設命名空間)
 //與 T2(封包守門與核心共用同一違規計數: attachPacketGuard只通知轉接層一次, 轉接層以MAX_VIOLATIONS次onViolation交核心計數)
-//監聽者逐一呼叫(舊R11)已由 w-convercr 與 wsemi 之 evEmit 負責, 不在本檔
+//監聽者逐一呼叫(舊R11)已由 w-conver-core 與 wsemi 之 evEmit 負責, 不在本檔
 
 
 describe('unit-guard', function() {

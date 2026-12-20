@@ -17,7 +17,7 @@
 
 - **engine.io 之 `'packet'` 早於型別分派**:engine.io 之 `Socket.onPacket`(伺服端)與 engine.io-client 之 `_onPacket` 先 `emit('packet')` 再 `switch (packet.type)` 分派;守門只呼叫 `close()` 不足以阻止**同一批**已解出之封包被分派.守門於監聽內把 `packet.type` 改為非 engine.io 型別(`'wcv-dropped'`),`switch` 即無對應分支而丟棄;同一連線首個不合包之後之全部包亦同改.
 - **ack 回呼之閉包持有訊息位元組**:socket.io 之 ack 回呼在對端未回 ack 時由傳輸層持有至斷線;回呼閉包若引用切片陣列,逾時/取消後之訊息位元組仍不可回收.送端結束時把切片參照設為 `null`;測試以 `v8.setFlagsFromString('--expose-gc')`＋`vm.runInNewContext('gc')`＋`WeakRef` 驗證(gc 三次、其間 `setImmediate`).
-- **eventemitter3 之 `once` 與 `this`**:wsemi `evem` 即 eventemitter3;`listeners(name)` 只回函數(失去 `once` 與 context),自行逐一呼叫時 `once` 監聽者不被移除、`this` 錯.改讀 `ee._events[prefix+name]`(物件或陣列,元素 `{fn, context, once}`;`EventEmitter.prefixed` 決定前綴),`once` 者以 `removeListener(name, fn, undefined, true)` 只移除 once 版本後再呼叫(當時之 `src/listeners.mjs`;2026-12-15 起該檔已移除,派發改由 `w-convercr` 經 wsemi `evEmit` 負責,見下節).
+- **eventemitter3 之 `once` 與 `this`**:wsemi `evem` 即 eventemitter3;`listeners(name)` 只回函數(失去 `once` 與 context),自行逐一呼叫時 `once` 監聽者不被移除、`this` 錯.改讀 `ee._events[prefix+name]`(物件或陣列,元素 `{fn, context, once}`;`EventEmitter.prefixed` 決定前綴),`once` 者以 `removeListener(name, fn, undefined, true)` 只移除 once 版本後再呼叫(當時之 `src/listeners.mjs`;2026-12-15 起該檔已移除,派發改由 `w-conver-core` 經 wsemi `evEmit` 負責,見下節).
 - **getOptReader 之拋錯狀態**:getter 拋錯時 `rd.read` 回 `undefined`、`rd.status` 回 `'unreadable'`;判斷順序若先判 `v === undefined` 即把「給了而無效」當成未給.讀 `unreadable` 一律先判.
 - **片數上限與對端片長**:收端若以自己之 `chunkBytes` 算片數上限,片長較小之對端(如用戶端 16KiB、伺服器 64KiB 而 `maxMessageBytes`＝64KiB)之合法訊息被判 `message too large`;片數上限改以協定最小片長 16384 計.
 - **先紅後綠之取證與 afterEach 守門**:同檔一案之 afterEach(殘留計時器)失敗,mocha 即中止該檔其餘案;紅證據須以 `--grep`(或 `--invert`)逐案取.修正已先寫入者,以鏡像(複製 src/test 至暫存夾、逐項還原一處修正)跑單案取紅,不改工作樹.
@@ -35,7 +35,7 @@
 - **`disconnect(true)` 之測試用 websocket**:伺服器以 `socket.disconnect(true)` 收場而用戶端仍在輪詢時,engine.io 留下 30 秒之 `closeTimeout`,收尾之殘留計時器守門偶發轉紅.
 - **否定 ack 與斷線同批到達**:同一批到達時 socket.io 同步依序處理,`sendChunks` 之拒收碼經 Promise 非同步落定,斷線處理先落定該呼叫;測試不可斷言此時之代碼為 `ack` 之代碼.
 
-## 2026-12-15 改用共用核心 w-convercr(轉接層化)
+## 2026-12-15 改用共用核心 w-conver-core(轉接層化)
 
 - **轉接層之界線**:傳輸只做「事件 → 核心入口」與「核心之 `conn` 函數 → 傳輸」兩個方向(規則帳本 T1、T2);其餘(分片、組裝、預算、握手政策、落定碼、監聽者隔離、診斷遮罩)一律不在轉接層寫第二份.opt 先交 `readSessionOpt(rd, side)`,再以同一個讀取器讀傳輸專屬之鍵,每鍵只讀一次.
 - **engine.io 關閉與核心 `onClose` 之順序**:websocket 之 `engine.close(true)` 同步關閉並使核心 `onClose` 先於其後之 `onViolation` 觸發,核心即不再計數.封包守門須先 `link.force = true`、連呼 `onViolation()` 至 `MAX_VIOLATIONS`,最後才關閉 engine;反過來寫則違規計數永遠到不了 3、`error('protocol error')` 不發.

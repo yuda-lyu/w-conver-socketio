@@ -1,12 +1,12 @@
 import assert from 'assert'
 import ioClient from 'socket.io-client'
-import { ERR_CODES, PROTOCOL_VERSION, encodeEnvelope, decodeEnvelope, splitBytes } from 'w-convercr/src/WConvercr.mjs'
+import { ERR_CODES, PROTOCOL_VERSION, encodeEnvelope, decodeEnvelope, splitBytes } from 'w-conver-core/src/WConvercr.mjs'
 import { startServer, startRawServer, openClient, newClient, createTracker, waitEvent, waitConns, killConns } from './tools/harness.mjs'
 
 
 //對應規則帳本 T1(傳輸事件→核心入口之接線)、T2(核心→傳輸函數之接線)、T3(封包守門與核心共用同一違規計數)、T4(四種中斷情形之落定值)、T5(事件介面)
 //本檔全部走真實socket.io(伺服端為本套件, 對端為原生socket.io-client或原生socket.io伺服器, 以線上協定觀察轉接層之輸入輸出)
-//核心(w-convercr)之演算法與會期邏輯由該套件之測試負責, 本檔只驗轉接層「把哪個傳輸事件接到哪個核心入口、把核心之哪個函數接到哪個傳輸動作」
+//核心(w-conver-core)之演算法與會期邏輯由該套件之測試負責, 本檔只驗轉接層「把哪個傳輸事件接到哪個核心入口、把核心之哪個函數接到哪個傳輸動作」
 
 
 let K16 = 16 * 1024
@@ -32,7 +32,7 @@ function concat(parts) {
 }
 
 
-//inVocab, 轉接層對外之錯誤值(reject值、error事件之msg)須屬w-convercr之ERR_CODES(帳本T6)
+//inVocab, 轉接層對外之錯誤值(reject值、error事件之msg)須屬w-conver-core之ERR_CODES(帳本T6)
 function inVocab(values) {
     for (let v of values) {
         assert.ok(ERR_CODES.includes(v), `not in ERR_CODES: ${String(v)}`)

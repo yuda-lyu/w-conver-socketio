@@ -5,16 +5,16 @@ import { Server as SocketIO } from 'socket.io'
 import Evem from 'wsemi/src/evem.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getDiag from 'wsemi/src/getDiag.mjs'
-import { readSessionOpt, createServerSession } from 'w-convercr/src/WConvercr.mjs'
+import { readSessionOpt, createServerSession } from 'w-conver-core/src/WConvercr.mjs'
 import { MAX_VIOLATIONS, attachPacketGuard } from './packetGuard.mjs'
 
 
 //本檔為socket.io轉接層: 只負責傳輸(Hapi/HTTP、socket.io、握手、封包守門、停止時之拆除), 協定與會期(封套、分片、握手、請求與回覆、推送、取消、逾時、資源上限、
-//違規處置、監聽者隔離、診斷遮罩)一律由w-convercr之createServerSession負責; 規則帳本見sgud/rule/rulebook.md〈核心與傳輸之界線〉
+//違規處置、監聽者隔離、診斷遮罩)一律由w-conver-core之createServerSession負責; 規則帳本見sgud/rule/rulebook.md〈核心與傳輸之界線〉
 
 
 //TAG, 警告與診斷之前綴
-let TAG = 'w-conversi server'
+let TAG = 'w-conver-socketio server'
 
 
 //KB
@@ -53,7 +53,7 @@ function parseCors(v, status) {
         return { cors: undefined, err: MSG_CORS } //讀取拋錯: 給了而無效, 先於未給之判斷
     }
     if (status === 'absent' || v === null || v === undefined) {
-        return { cors: undefined, err: null } //未給(含null, 同w-converhp): 不設(維持1.x之engine.io實際行為, 原則8)
+        return { cors: undefined, err: null } //未給(含null, 同w-conver-hapi): 不設(維持1.x之engine.io實際行為, 原則8)
     }
     if (v === false || v === '') {
         return { cors: undefined, err: null }
@@ -101,7 +101,7 @@ function closeEngine(eng) {
 /**
  * 解析伺服器之opt(供WConversiServer與測試使用; 不改寫opt)
  *
- * 同一個讀取器先交w-convercr之readSessionOpt(會期共用鍵), 再讀傳輸專屬之鍵(serverHapi、port、host、pathPolling、corsOrigins), 每鍵只讀一次.
+ * 同一個讀取器先交w-conver-core之readSessionOpt(會期共用鍵), 再讀傳輸專屬之鍵(serverHapi、port、host、pathPolling、corsOrigins), 每鍵只讀一次.
  * 同步throw只限: 已移除之鍵(strSplitLength)給了值; opt非一般物件(陣列、數字等, 讀嚴格鍵serverHapi時); serverHapi給了而非Hapi伺服器或已被其他實例掛載.
  * 其餘鍵給了而無效時取預設(opt.debug為true時警告, 不含值); verifyConn給了而非函數、corsOrigins給了而無效者另列於errs(建構後以error事件通知).
  *
@@ -151,7 +151,7 @@ function parseOpt(opt) {
  * 未給verifyConn時全部連線與請求一律放行(須自行於上層控管存取); 本套件不提供依token反查執行身分之關卡(getUserIdByToken)與表操作授權(authorizeExec); 處理函數之ctx不含token(execute之ctx為{ clientId, address }, clientPush之ctx為{ clientId, address, mode }),
  * 需依身分授權之函數, 由使用方於請求之input內帶應用層token, 於execute、clientPush之處理函數內自行反查並同等完整驗證(不可只解碼或只查id), 含函數層級之角色或成員檢查.
  *
- * 協定與會期(分片與組裝、握手、請求與回覆、推送、取消、逾時、資源上限、監聽者隔離、診斷遮罩)由w-convercr提供, 本類別只管理傳輸(Hapi/HTTP、socket.io、握手時之verifyConn、封包守門、停止).
+ * 協定與會期(分片與組裝、握手、請求與回覆、推送、取消、逾時、資源上限、監聽者隔離、診斷遮罩)由w-conver-core提供, 本類別只管理傳輸(Hapi/HTTP、socket.io、握手時之verifyConn、封包守門、停止).
  * 實測(2026-12-08, Node 24, 迴環; MiB/s): opt.window之吞吐於RTT≈0時對窗口不敏感(20MiB, 各窗口3次取中位數: w1 159.6、w4 133.3、w16 185.9), 於模擬RTT≈40ms(8MiB、chunk 512KiB, 各窗口1次)時隨窗口上升(w1 7.3、w4 25.3、w16 50.5);
  * 輪詢傳輸之單一POST上限為maxHttpBufferSize=ceil(chunkBytes/3)×4+65536(chunk 512KB為764588), 實測最大POST 699158位元組(餘裕65430).
  *
@@ -179,7 +179,7 @@ function parseOpt(opt) {
  * @returns {Object} 回傳通訊物件wo(evem)，具ready(Promise恆resolve布林值)、stop()、pushAll()、pushTo()，事件execute、clientPush、connChange、error
  * @example
  *
- * import WConversiServer from 'w-conversi/src/WConversiServer.mjs'
+ * import WConversiServer from 'w-conver-socketio/src/WConversiServer.mjs'
  *
  * let wo = new WConversiServer({
  *     port: 8080,

@@ -1,12 +1,12 @@
 import assert from 'assert'
 import ioClient from 'socket.io-client'
-import { PROTOCOL_VERSION, encodeEnvelope } from 'w-convercr/src/WConvercr.mjs'
+import { PROTOCOL_VERSION, encodeEnvelope } from 'w-conver-core/src/WConvercr.mjs'
 import { startServer, createTracker, waitEvent, waitConns } from './tools/harness.mjs'
 
 
 //對應規則帳本 T1/T2(核心 → 傳輸之接線)與 README〈Breaking changes〉#5(允許之行為改變5):
 //①伺服端之請求名額計至回覆獲對端ack才釋放, ②推送達外送上限者'server busy'
-//本檔走真實socket.io, 對端為原生socket.io-client(以線上協定觀察與控制ack之時點); 名額之演算法由w-convercr之測試負責, 本檔只驗轉接層把「對端之ack」與「連線之外送上限」經真實傳輸接到核心
+//本檔走真實socket.io, 對端為原生socket.io-client(以線上協定觀察與控制ack之時點); 名額之演算法由w-conver-core之測試負責, 本檔只驗轉接層把「對端之ack」與「連線之外送上限」經真實傳輸接到核心
 
 
 let ONE = Buffer.from([1, 2, 3])

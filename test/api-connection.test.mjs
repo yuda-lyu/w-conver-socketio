@@ -1,7 +1,7 @@
 import assert from 'assert'
 import ioClient, { Socket } from 'socket.io-client'
 import { startServer, startRawServer, openClient, newClient, createTracker, waitEvent, waitConns, killConns } from './tools/harness.mjs'
-import { encodeEnvelope, splitBytes } from 'w-convercr/src/WConvercr.mjs'
+import { encodeEnvelope, splitBytes } from 'w-conver-core/src/WConvercr.mjs'
 
 
 //對應 4.2-2 hello、4.2-5 送出前提(不自動重送)、4.2-6 斷線清空、4.1 connOpen/connClose/connReconnect、N17、N25
@@ -116,7 +116,7 @@ describe('api-connection', function() {
         let cl = waitEvent(c.wo, 'connClose')
         await s.wo.stop()
         let [reason] = await cl
-        assert.strictEqual(reason, 'disconnected by server') //改前'io server disconnect': connClose之reason改為w-convercr之ERR_CODES詞彙(允許之行為改變2)
+        assert.strictEqual(reason, 'disconnected by server') //改前'io server disconnect': connClose之reason改為w-conver-core之ERR_CODES詞彙(允許之行為改變2)
         assert.deepStrictEqual(await Promise.all([p, q]), ['disconnected by server', 'disconnected by server']) //改前['disconnected','disconnected'](允許之行為改變2)
         assert.deepStrictEqual(c.errors, ['disconnected by server'])
         await assert.rejects(c.wo.execute('x'), (e) => e === 'disconnected by server')

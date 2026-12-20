@@ -2,7 +2,7 @@
 
 本檔為套件設計與開發階段之規則帳本(藍圖),為要求程式碼須長成什麼樣,或由規格產出之測試(項目/說明/流程)有哪些,包含軸、單一擁有者、已知限制、破壞性變更紀錄,以及對應是哪些測試檔案或指令等,由agent自行編列、擴充與維護.當前已做到哪些記於`sgud/state/state.md`.過長時依類型拆為`rulebook_<類型>.md`,本檔只留索引.
 
-> 建立:2026-12-08(協定 2 改版).2026-12-15 改為「socket.io 轉接層」:協定與會期核心改用共用套件 `w-convercr`(下稱「核心」;其規則帳本為 `node_modules/w-convercr/sgud/rule/rulebook.md`,條目編號 `R-CR-nn`),本檔之舊 R1～R12 中已移至核心者改為「由 w-convercr 負責」並指向其條目,只留轉接層之規則.盤點指令一律於套件根執行(`git grep` 之範圍天然與 `.gitignore` 一致);行號隨改動漂移,以函數名與盤點指令重查為準.
+> 建立:2026-12-08(協定 2 改版).2026-12-15 改為「socket.io 轉接層」:協定與會期核心改用共用套件 `w-conver-core`(下稱「核心」;其規則帳本為 `node_modules/w-conver-core/sgud/rule/rulebook.md`,條目編號 `R-CR-nn`),本檔之舊 R1～R12 中已移至核心者改為「由 w-conver-core 負責」並指向其條目,只留轉接層之規則.盤點指令一律於套件根執行(`git grep` 之範圍天然與 `.gitignore` 一致);行號隨改動漂移,以函數名與盤點指令重查為準.
 
 ## 核心與傳輸之界線(單一來源;`src/` 各檔之註解引用本節)
 
@@ -20,9 +20,9 @@
 | 傳輸之關閉:優雅(`socket.disconnect(true)`)與異常中斷(`engine.close(true)`) | **轉接層** | 核心呼叫 `conn.close`/`conn.terminate`,轉接層映射(T2) |
 | 關閉原因之詞彙(`connClose`、`error`、reject 值) | **核心**(`ERR_CODES`) | 轉接層不增列(T6);唯一之例外見 T6 |
 
-換成其他傳輸(如 `w-converws`)時,只換「轉接層」那一欄:核心之呼叫順序與入口相同,見核心 README〈轉接層須實作之介面〉.
+換成其他傳輸(如 `w-conver-ws`)時,只換「轉接層」那一欄:核心之呼叫順序與入口相同,見核心 README〈轉接層須實作之介面〉.
 
-## 由 w-convercr 負責之舊規則(R1～R5 部分、R9～R11)
+## 由 w-conver-core 負責之舊規則(R1～R5 部分、R9～R11)
 
 | 舊條 | 內容 | 現由 | 核心之測試 |
 |---|---|---|---|
@@ -109,11 +109,11 @@
 
 ## T9 建置入口之匯出(`src/WConversiServer.mjs`、`src/WConversiClient.mjs`)
 
-- **規則**:`toolg/gDistRollup.mjs` 以 `src/W*.mjs` 各為一個建置入口,每個入口之匯出只用一種形式(對應 w-package-tools R29:`umd`／`iife`／`cjs`／`amd` 之入口同時有 default 與具名匯出即建置失敗).兩個建構子入口模組**只有 `default` 匯出**,供測試之 `parseOpt` 掛為預設匯出之靜態屬性;理由:入口另有具名匯出時,UMD 之 `module.exports`(瀏覽器為全域值)是 `{ default, … }` 物件而非建構子,`package.json` 之 `main` 與瀏覽器用法 `new window['w-conversi-client'](…)` 即拋錯;測試以 `src/` 引用故不會發現.`w-convercr` 由 rollup 打包進 UMD(不列 external);`@hapi/hapi`、`@hapi/inert`、`socket.io`、`events` 為 external.
+- **規則**:`toolg/gDistRollup.mjs` 以 `src/W*.mjs` 各為一個建置入口,每個入口之匯出只用一種形式(對應 w-package-tools R29:`umd`／`iife`／`cjs`／`amd` 之入口同時有 default 與具名匯出即建置失敗).兩個建構子入口模組**只有 `default` 匯出**,供測試之 `parseOpt` 掛為預設匯出之靜態屬性;理由:入口另有具名匯出時,UMD 之 `module.exports`(瀏覽器為全域值)是 `{ default, … }` 物件而非建構子,`package.json` 之 `main` 與瀏覽器用法 `new window['w-conversi-client'](…)` 即拋錯;測試以 `src/` 引用故不會發現.`w-conver-core` 由 rollup 打包進 UMD(不列 external);`@hapi/hapi`、`@hapi/inert`、`socket.io`、`events` 為 external.
 - **盤點**:`git grep -n "^export" -- src/WConversiServer.mjs src/WConversiClient.mjs` → 各恰一行 `export default`;`git grep -n "encodeEnvelope\|decodeEnvelope\|createAssembler\|sendChunks\|authSecrets\|getListenerEntries" -- src` → 0 筆(核心邏輯不得於本套件重寫).
 - **測試**:`test/unit-entry.test.mjs`;建置到暫存夾後載入伺服端與瀏覽器端 UMD 各往返一次(見 state.md 之驗證紀錄).
 
 ## 破壞性變更紀錄
 
 - 2026-12-08:協定 2(與先前各版不互通),版本號維持 1.0.94;對照表見 README〈Breaking changes〉.
-- 2026-12-15:協定與會期核心改用 `w-convercr`,本套件不再提供 `src/WConversiCore.mjs` 與 `src/listeners.mjs`(核心之匯入改由 `w-convercr` 取得);行為改變見 README〈Breaking changes〉〈Upgrade Notes〉.
+- 2026-12-15:協定與會期核心改用 `w-conver-core`,本套件不再提供 `src/WConversiCore.mjs` 與 `src/listeners.mjs`(核心之匯入改由 `w-conver-core` 取得);行為改變見 README〈Breaking changes〉〈Upgrade Notes〉.

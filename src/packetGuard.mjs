@@ -6,7 +6,7 @@
 //本檔屬傳輸專屬(socket.io之封包格式): 只判斷封包是否合格並於不合格時通知轉接層, 違規之計數、累計與處置(核心之onViolation)由WConversiServer、WConversiClient轉接
 
 
-//MAX_VIOLATIONS, 核心之單一連線協定違規上限(w-convercr協定2固定為3); 封包不合格者其後之封包亦不可解, 轉接層以此數呼叫核心之onViolation使該連線即刻依核心之規則(同一計數)結束
+//MAX_VIOLATIONS, 核心之單一連線協定違規上限(w-conver-core協定2固定為3); 封包不合格者其後之封包亦不可解, 轉接層以此數呼叫核心之onViolation使該連線即刻依核心之規則(同一計數)結束
 let MAX_VIOLATIONS = 3
 
 

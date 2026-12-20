@@ -83,9 +83,9 @@ describe('api-opt', function() {
         parseOptS({ onTrace: 'x', debug: true, funLog: (m) => msgs.push(m) })
         parseOptC({ getToken: 'x', onTrace: 'x', debug: true, funLog: (m) => msgs.push(m) })
         assert.deepStrictEqual(msgs, [
-            '[w-conversi server] invalid opt.onTrace: must be a function, using default none',
-            '[w-conversi client] invalid opt.getToken: must be a function, using default none',
-            '[w-conversi client] invalid opt.onTrace: must be a function, using default none',
+            '[w-conver-socketio server] invalid opt.onTrace: must be a function, using default none',
+            '[w-conver-socketio client] invalid opt.getToken: must be a function, using default none',
+            '[w-conver-socketio client] invalid opt.onTrace: must be a function, using default none',
         ])
         let cw = []
         let ori = console.warn
@@ -98,8 +98,8 @@ describe('api-opt', function() {
             console.warn = ori
         }
         assert.deepStrictEqual(cw, [
-            '[w-conversi server] invalid opt.funLog: must be a function, using default none',
-            '[w-conversi client] invalid opt.funLog: must be a function, using default none',
+            '[w-conver-socketio server] invalid opt.funLog: must be a function, using default none',
+            '[w-conver-socketio client] invalid opt.funLog: must be a function, using default none',
         ])
     })
 
@@ -109,11 +109,11 @@ describe('api-opt', function() {
         parseOptC({ url: '', pathPolling: 'x', ioSettings: 'x', debug: true, funLog: (m) => msgs.push(m) })
         parseOptS({ host: '', pathPolling: 'x', debug: true, funLog: (m) => msgs.push(m) })
         assert.deepStrictEqual(msgs, [
-            `[w-conversi client] invalid opt.url: must be a non-empty string, using default 'http://localhost:8080'`,
-            `[w-conversi client] invalid opt.pathPolling: must be a string starting with /, using default '/socket.io'`,
-            '[w-conversi client] invalid opt.ioSettings: must be a plain object, using default {}',
-            `[w-conversi server] invalid opt.host: must be a non-empty string, using default '127.0.0.1'`,
-            `[w-conversi server] invalid opt.pathPolling: must be a string starting with /, using default '/socket.io'`,
+            `[w-conver-socketio client] invalid opt.url: must be a non-empty string, using default 'http://localhost:8080'`,
+            `[w-conver-socketio client] invalid opt.pathPolling: must be a string starting with /, using default '/socket.io'`,
+            '[w-conver-socketio client] invalid opt.ioSettings: must be a plain object, using default {}',
+            `[w-conver-socketio server] invalid opt.host: must be a non-empty string, using default '127.0.0.1'`,
+            `[w-conver-socketio server] invalid opt.pathPolling: must be a string starting with /, using default '/socket.io'`,
         ])
     })
 

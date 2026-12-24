@@ -199,6 +199,7 @@ await wos.stop()
 - 用戶端`execute`、`push`:成功resolve任何值(含`0`、`false`、`''`、`null`);失敗reject固定詞彙`'disconnected'`、`'disconnected by server'`、`'timeout'`、`'permission denied'`、`'message too large'`、`'too many pending'`、`'server busy'`、`'partial expired'`、`'no handler'`、`'handler error'`、`'protocol error'`、`'protocol version mismatch'`、`'getToken failed'`、`'invalid …: …'`(參數無效),或伺服器`pm.reject`之值(遮罩後);以`{ signal }`中止者reject該`signal.reason`.
 - 斷線:傳輸中斷時,已送出任一片之`execute`、`push` reject `'disconnected'`(不於重連後補送),用戶端自動重連;尚在等候握手(伺服器hello)之呼叫保留至重連後送出(各受自身`timeout`、`signal`約束).不會再重連者(`ioSettings.reconnection`為`false`,或重連次數耗盡)視為終止:排隊與其後之呼叫皆reject `'disconnected'`,用戶端發一次`error('disconnected')`,須另建用戶端.伺服器主動斷線(`stop()`、片段或封套之協定違規累計3次)時,在途、排隊與其後之呼叫皆reject `'disconnected by server'`,用戶端另發`error('disconnected by server')`、`connClose`之`reason`為`'disconnected by server'`,且不再自動重連(須另建用戶端);socket.io封包本身不合(見〈Breaking changes〉#11)者,伺服器直接中斷傳輸,用戶端視同傳輸中斷而重連.握手被拒(`'permission denied'`)後用戶端永久關閉、不再自動重試(見〈Upgrade Notes〉).`close()`後之呼叫reject `'disconnected'`(用戶端已因伺服器主動斷線而永久關閉者,其後之`close()`不改寫既有之終態,呼叫仍reject `'disconnected by server'`).
 - 邊界:①`stop()`只通知已完成握手(已有連線會期)之用戶端;尚在握手中(`verifyConn`之結果未出)之用戶端收不到通知,與網路中斷同樣持續重試,停止期間才落定之握手結果以中斷傳輸收尾(不送`'permission denied'`,否則用戶端會永久關閉),故伺服器重啟後可自動重新連上.②`connReconnect`於socket.io之重連事件(傳輸重新連上)即發,早於伺服端hello;呼叫於hello完成後才送出.③單一片之ack逾時(`ackTimeoutMs`)時,已交給傳輸之位元組無從收回,核心以異常中斷(`terminate`)整條連線,同連線其他在途呼叫一併reject `'disconnected'`,用戶端自動重連(改前只有該則呼叫得`'timeout'`;見〈Breaking changes〉#14).
+- HTTP請求之請求目標不含路徑者回400(自建伺服器與外部`serverHapi`皆然,任何方法),本體為`{ statusCode: 400, error: 'Bad Request', message: 'Bad Request' }`.給`serverHapi`時,本套件為此於該伺服器註冊一個`onRequest`擴充:只處置此類請求,其餘一律放行;同一伺服器只註冊一次,`stop()`後仍保留.
 - 用戶端`push`成功resolve `undefined`;伺服器之`clientPush`不自動轉送其他用戶端(需轉送者於處理函數內呼叫`pushAll`或`pushTo`).
 - 用戶端握手前之`getToken`拋錯或reject:發`error('getToken failed')`並關閉用戶端(不以空token握手),其後之呼叫reject `'getToken failed'`;每則請求前之`getToken`失敗則該則reject `'getToken failed'`並發`error('getToken failed')`,用戶端不關閉.
 - 用戶端`connOpen`於握手完成(收到伺服端hello)後才發出;呼叫於hello完成後才送出.
@@ -246,6 +247,7 @@ await wos.stop()
 | 17 | 停用重連(`ioSettings.reconnection:false`)之用戶端於傳輸中斷後不發`error`,其後之呼叫等到自身逾時(`timeout:0`則永不落定) | 視為終止:發一次`error('disconnected')`,其後之呼叫立即reject `'disconnected'`;須另建用戶端 |
 | 18 | 伺服器以進行中`execute`之`id`送來推送封套者,照常發`serverPush`並使該呼叫之閒置逾時重新計時 | 視為協定違規:不發`serverPush`,該呼叫reject `'protocol error'`(本套件之伺服器不會如此送出;推送一律另產`id`) |
 | 19 | `stop()`期間之握手回`'permission denied'` | 中斷傳輸而不回`'permission denied'`(握手被拒現為永久關閉,見#3;伺服器停止不是拒絕) |
+| 20 | 請求目標不含路徑之HTTP請求由hapi處置(自建伺服器回404) | 一律回400(自建伺服器與外部`serverHapi`皆然);外部`serverHapi`為此多一個`onRequest`擴充,只處置此類請求(見〈失敗通道〉) |
 
 ### 自先前各版(1.x,版本號1.0.94以前)升級
 本版起協定 2,與先前各版不互通(1.x之用戶端連本版伺服器會被忽略,本版用戶端連1.x伺服器於`ackTimeoutMs`內未收到hello即發`error('protocol version mismatch')`並關閉).

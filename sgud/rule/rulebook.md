@@ -13,7 +13,7 @@
 | 請求與回覆、推送、取消、逾時、`signal`、名額與外送上限、違規計數與處置 | **核心** | 計數站點只有核心之 `onViolation`(R-CR-21) |
 | 監聽者隔離、`error` 事件只發固定詞彙、診斷遮罩、`authSecrets` | **核心** | 事件由 `ss.emit`/`cs.emit` 發出;監聽者逐一隔離(wsemi `evEmit`) |
 | opt 讀取:共用鍵、`verifyConn`、`getToken`、`tokenType`、已移除之鍵 | **核心**(`readSessionOpt`) | 轉接層以**同一個** `getOptReader` 先交 `readSessionOpt(rd, side)`,再讀傳輸專屬之鍵,每鍵只讀一次 |
-| HTTP/Hapi 之建立與停止、`host`、`pathPolling`、CORS、`serveClient:false`、`maxHttpBufferSize` | **轉接層** | 傳輸專屬 |
+| HTTP/Hapi 之建立與停止、`host`、`pathPolling`、CORS、`serveClient:false`、`maxHttpBufferSize`、請求目標不含路徑者之拒絕(T10) | **轉接層** | 傳輸專屬 |
 | socket.io 之連線、重連、`ioSettings` 白名單、握手 `auth`、事件名 `wcv:hello`/`wcv:c`/`wcv:err` | **轉接層** | 線上事件名與參數形狀不變 |
 | 封包守門(`checkPacket`、`attachPacketGuard`) | **轉接層** | 只判定封包是否合格;違規之計數與處置交核心(T3) |
 | 握手時之 `verifyConn` 呼叫(`io.use`) | 轉接層呼叫、**核心**判定 | 以 `ss.checkConn` 為唯一出口 |
@@ -95,7 +95,7 @@
 
 ## T7 生命週期與資源釋放(傳輸部分)
 
-- **規則**:伺服器 `ready` 恆 resolve 布林(埠被占 → `false`＋`error('listen failed')`,不 reject);`stop()` 順序固定:標記停止 → `ss.stopSessions()`(核心同步落定在途,送 trace `stop`)→ 取消處理中之請求 → `io.disconnectSockets(false)` → 等各 engine 連線關閉(至多 `STOP_DRAIN_MS`)→ `io.engine.close()` → 自建者停 Hapi、`serverHapi` 者只卸載本套件之 listener 並解除掛載標記;`stop()` 可重入、恆 resolve.用戶端 `close()` 後一切呼叫 reject `'disconnected'`(`wo.close` 用 `cs.shutdown('disconnected')`,不用 `cs.close()` 之 `'closed'`),不殘留計時器與監聽.斷線時清除本套件放入 `sendBuffer` 之 `wcv:*` 封包(重連後不補送).
+- **規則**:伺服器 `ready` 恆 resolve 布林(埠被占 → `false`＋`error('listen failed')`,不 reject);`stop()` 順序固定:標記停止 → `ss.stopSessions()`(核心同步落定在途,送 trace `stop`)→ 取消處理中之請求 → `io.disconnectSockets(false)` → 等各 engine 連線關閉(至多 `STOP_DRAIN_MS`)→ `io.engine.close()` → 自建者停 Hapi、`serverHapi` 者只卸載本套件之 listener 並解除掛載標記(T10 之 `onRequest` 擴充保留);`stop()` 可重入、恆 resolve.用戶端 `close()` 後一切呼叫 reject `'disconnected'`(`wo.close` 用 `cs.shutdown('disconnected')`,不用 `cs.close()` 之 `'closed'`),不殘留計時器與監聽.斷線時清除本套件放入 `sendBuffer` 之 `wcv:*` 封包(重連後不補送).
 - **盤點**:`git grep -n "setTimeout(\|setInterval(" -- src`(每個計時器須有對應之 clear);`git grep -n "\.on('" -- src`.
 - **判準**:測試收尾之殘留檢查(`test/tools/harness.mjs` 之 `createTracker().end`:埠釋放、行程監聽數回基準、無新計時器)全綠.
 - **測試**:`test/api-lifecycle.test.mjs`、`test/api-connection.test.mjs`,以及每個 api 測試檔之 `afterEach`.
@@ -112,6 +112,17 @@
 - **規則**:`toolg/gDistRollup.mjs` 以 `src/W*.mjs` 各為一個建置入口,每個入口之匯出只用一種形式(對應 w-package-tools R29:`umd`／`iife`／`cjs`／`amd` 之入口同時有 default 與具名匯出即建置失敗).兩個建構子入口模組**只有 `default` 匯出**,供測試之 `parseOpt` 掛為預設匯出之靜態屬性;理由:入口另有具名匯出時,UMD 之 `module.exports`(瀏覽器為全域值)是 `{ default, … }` 物件而非建構子,`package.json` 之 `main` 與瀏覽器用法 `new window['w-conversi-client'](…)` 即拋錯;測試以 `src/` 引用故不會發現.`w-conver-core` 由 rollup 打包進 UMD(不列 external);`@hapi/hapi`、`@hapi/inert`、`socket.io`、`events` 為 external.
 - **盤點**:`git grep -n "^export" -- src/WConversiServer.mjs src/WConversiClient.mjs` → 各恰一行 `export default`;`git grep -n "encodeEnvelope\|decodeEnvelope\|createAssembler\|sendChunks\|authSecrets\|getListenerEntries" -- src` → 0 筆(核心邏輯不得於本套件重寫).
 - **測試**:`test/unit-entry.test.mjs`;建置到暫存夾後載入伺服端與瀏覽器端 UMD 各往返一次(見 state.md 之驗證紀錄).
+
+## T10 請求目標不含路徑者回 400(單一擁有者:`src/WConversiServer.mjs` 之 `extNoPath`)
+
+- **規則**:每個承載本套件之 Hapi 伺服器(自建與外部 `serverHapi`)皆以 `server.ext('onRequest', extNoPath)` 註冊同一個擴充:`request.path` 不是非空字串(wsemi `isestr`)者即回 400 並 `takeover()`,不交給 hapi 查路由;其餘一律 `h.continue`,不改變其回應.任何方法、任何設定(有無 `verifyConn`、`corsOrigins`、外部伺服器之 `routes` 預設)皆然.
+  - 回應為 `{ statusCode: 400, error: 'Bad Request', message: 'Bad Request' }`(本套件無自訂之 HTTP 錯誤形狀,同 hapi 自身之 400);固定內容,不回顯輸入,不發 `error` 事件.
+  - **只看空路徑**:`server.ext` 為伺服器層,註冊於外部 `serverHapi` 即作用於宿主之全部請求,不得在此加其他判定.hapi 無法解析之請求目標(`path` 為其原文)放行,由 hapi 回 400.
+  - **同一伺服器只註冊一次**:hapi 不提供移除擴充,故 `stop()` 後仍保留(外部伺服器續行時照常回 400);再掛載時以 `guardedServers`(以 Hapi 伺服器之 `info` 物件為鍵,根伺服器與 plugin 內之 server 共用同一個)略過,不累積.不以 `listener` 為鍵:宿主可把同一個 `http.Server` 先後交給不同之 Hapi 伺服器(hapi 之 `listener` 選項),後者即漏註冊.
+- **盤點**:`git grep -n "Hapi\.server(\|\.ext(\|extNoPath" -- src` → `Hapi.server(` 1 處(自建)、`server.ext(` 1 處(自建與外部共用,位於掛載 socket.io 之前)、`extNoPath` 之定義 1 處(其餘為註解).
+- **站點全集**:自建(已套)、外部 `serverHapi`(已套,含 plugin 內之 server).
+- **判準**:已套=兩種站點於 GET、HEAD、POST、PUT、OPTIONS 皆回 400 且其後之正常請求照常;未套=任一站點由 hapi 回應.
+- **測試**:`test/api-noPath.test.mjs`(伺服器於 `test/tools/noPathServer.mjs` 之子行程內起,以原始 socket 送出):兩種站點 × 有無 `verifyConn`、plugin 內之 server、`stop` 後與再掛載後、其餘請求於掛載前後之回應相同、反覆掛載只註冊一次.
 
 ## 破壞性變更紀錄
 

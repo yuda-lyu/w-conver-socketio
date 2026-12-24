@@ -5,6 +5,7 @@ import { Server as SocketIO } from 'socket.io'
 import Evem from 'wsemi/src/evem.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getDiag from 'wsemi/src/getDiag.mjs'
+import isestr from 'wsemi/src/isestr.mjs'
 import { readSessionOpt, createServerSession } from 'w-conver-core/src/WConvercr.mjs'
 import { MAX_VIOLATIONS, attachPacketGuard } from './packetGuard.mjs'
 
@@ -29,6 +30,20 @@ let STOP_DRAIN_MS = 2000
 let mountedListeners = new WeakSet()
 
 
+//guardedServers, 已註冊extNoPath之Hapi伺服器(以其info物件識別: 根伺服器與plugin內之server共用同一個; 不以listener識別, 同一個http.Server可先後交給不同之Hapi伺服器)
+//hapi不提供移除擴充, 故外部serverHapi於stop後仍保留, 再建構時不重複註冊
+let guardedServers = new WeakSet()
+
+
+//extNoPath, Hapi伺服器之onRequest擴充: 請求目標不含路徑者(request.path為空字串, 不屬任何路由)回400而不交給hapi查路由, 其餘一律放行; 回應之形狀同hapi自身之400
+function extNoPath(request, h) {
+    if (isestr(request.path)) {
+        return h.continue
+    }
+    return h.response({ statusCode: 400, error: 'Bad Request', message: 'Bad Request' }).code(400).takeover()
+}
+
+
 //HAPI_METHODS, Hapi伺服器(含plugin內之server)具備之方法
 let HAPI_METHODS = ['route', 'ext', 'register', 'start', 'stop']
 
@@ -38,6 +53,7 @@ function isHapiServer(v) {
     try {
         return v !== null && typeof v === 'object' &&
             (v.listener instanceof http.Server || v.listener instanceof https.Server) &&
+            v.info !== null && typeof v.info === 'object' &&
             HAPI_METHODS.every((m) => typeof v[m] === 'function')
     }
     catch (err) {
@@ -152,6 +168,7 @@ function parseOpt(opt) {
  * 需依身分授權之函數, 由使用方於請求之input內帶應用層token, 於execute、clientPush之處理函數內自行反查並同等完整驗證(不可只解碼或只查id), 含函數層級之角色或成員檢查.
  *
  * 協定與會期(分片與組裝、握手、請求與回覆、推送、取消、逾時、資源上限、監聽者隔離、診斷遮罩)由w-conver-core提供, 本類別只管理傳輸(Hapi/HTTP、socket.io、握手時之verifyConn、封包守門、停止).
+ * HTTP請求之請求目標不含路徑者回400(自建伺服器與外部serverHapi皆然).
  * 實測(2026-12-08, Node 24, 迴環; MiB/s): opt.window之吞吐於RTT≈0時對窗口不敏感(20MiB, 各窗口3次取中位數: w1 159.6、w4 133.3、w16 185.9), 於模擬RTT≈40ms(8MiB、chunk 512KiB, 各窗口1次)時隨窗口上升(w1 7.3、w4 25.3、w16 50.5);
  * 輪詢傳輸之單一POST上限為maxHttpBufferSize=ceil(chunkBytes/3)×4+65536(chunk 512KB為764588), 實測最大POST 699158位元組(餘裕65430).
  *
@@ -159,7 +176,7 @@ function parseOpt(opt) {
  * @param {Object} [opt={}] 輸入設定物件，預設{}
  * @param {Integer} [opt.port=8080] 輸入自建伺服器之埠(0～65535整數或數字字串, 0為系統配發)，預設8080
  * @param {String} [opt.host='127.0.0.1'] 輸入自建伺服器之綁定位址，預設'127.0.0.1'(只接受本機連線)，需對外服務者明給'0.0.0.0'
- * @param {Object} [opt.serverHapi=null] 輸入外部Hapi伺服器，給予時只於其listener掛載socket.io(不啟動、不停止外部伺服器，port、host不作用)；給了而非Hapi伺服器(listener須為http.Server或https.Server，且具route、ext、register、start、stop)或已被其他實例掛載時同步拋錯
+ * @param {Object} [opt.serverHapi=null] 輸入外部Hapi伺服器，給予時只於其listener掛載socket.io並註冊一個onRequest擴充(只對請求目標不含路徑者回400，其餘請求一律放行；同一伺服器只註冊一次，stop後仍保留)，不啟動、不停止外部伺服器，port、host不作用；給了而非Hapi伺服器(listener須為http.Server或https.Server，且具route、ext、register、start、stop)或已被其他實例掛載時同步拋錯
  * @param {String} [opt.pathPolling='/socket.io'] 輸入socket.io之路徑(以/開頭)，預設'/socket.io'
  * @param {Array|String|Boolean} [opt.corsOrigins] 輸入engine.io(握手與輪詢)之允許跨域網域，['*']為全部，網域陣列或單一字串為只允許列出者，false為停用；未給時不設(不回應CORS標頭)；給了而無效時停用並發一則error。給予serverHapi時同樣作用於本套件之engine.io。存取控制只由verifyConn負責(WebSocket不受CORS約束)
  * @param {Function} [opt.verifyConn] 輸入身分驗證函數(sync或async)，以({ apiType, authorization, query, headers, address })呼叫，apiType為'connect'(握手)、'execute'或'push'(每則請求)，回傳(或resolve)嚴格等於true才放行；未給全部放行；給了而非函數時全部拒絕並發一則error
@@ -241,6 +258,12 @@ function WConversiServer(opt) {
         server = po.serverHapi
     }
     let srv = server.listener
+
+    //extNoPath, 自建與外部serverHapi皆註冊
+    if (!guardedServers.has(server.info)) {
+        server.ext('onRequest', extNoPath)
+        guardedServers.add(server.info)
+    }
 
     //before, 掛載前之httpServer監聽(供serverHapi卸載時還原; 以rawListeners取得, 使once監聽者還原後仍為once)
     let EVS = ['request', 'upgrade', 'close', 'listening']
@@ -453,7 +476,7 @@ function WConversiServer(opt) {
     let stopPm = null
 
     /**
-     * 停止(恆resolve, 冪等): 握手一律拒 → 核心結束全部會期(在途與外送中者落定、組裝與計時器清空) → 斷開全部連線 → 關閉engine.io → 自建者停止Hapi; 給serverHapi者只卸載本套件之監聽並還原掛載前之request監聽(外部Hapi照常服務其他路由)
+     * 停止(恆resolve, 冪等): 握手一律拒 → 核心結束全部會期(在途與外送中者落定、組裝與計時器清空) → 斷開全部連線 → 關閉engine.io → 自建者停止Hapi; 給serverHapi者只卸載本套件之監聽並還原掛載前之request監聽(外部Hapi照常服務其他路由; 請求目標不含路徑者回400之onRequest擴充保留)
      *
      * @memberof WConversiServer
      * @function stop

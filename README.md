@@ -280,6 +280,7 @@ await wos.stop()
 - `opt.serverHapi`給了而非Hapi伺服器即同步拋錯;Hapi伺服器之`listener`須為`http.Server`或`https.Server`(以`http2`為listener者不支援).
 - 前後端混版可互通(見上表,兩端`chunkBytes`相同者),但上表之行為改變僅於兩端皆為新版時完整成立;新用戶端之`chunkBytes`小於舊伺服端者見上列「用戶端於握手`auth`另帶`chunkBytes`」一項之限制.
 - `verifyConn`之引數物件為凍結物件(Breaking changes #15);`pm.reject`之值與`signal.reason`不屬`ERR_CODES`(見〈失敗通道〉).
+- (1.0.113起)升級請求中途斷線時,服務照常:`engine.io`(6.6.13以上)與`ws`(8.23.4以上)列為本套件之依賴,更新本套件即一併更新.更新後以`npm ls engine.io ws`確認沒有更舊之版本,並重新啟動服務.
 
 ## Documentation
 To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-conver-socketio/WConversiServer.html).

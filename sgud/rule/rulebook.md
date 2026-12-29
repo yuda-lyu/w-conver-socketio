@@ -124,6 +124,12 @@
 - **判準**:已套=兩種站點於 GET、HEAD、POST、PUT、OPTIONS 皆回 400 且其後之正常請求照常;未套=任一站點由 hapi 回應.
 - **測試**:`test/api-noPath.test.mjs`(伺服器於 `test/tools/noPathServer.mjs` 之子行程內起,以原始 socket 送出):兩種站點 × 有無 `verifyConn`、plugin 內之 server、`stop` 後與再掛載後、其餘請求於掛載前後之回應相同、反覆掛載只註冊一次.
 
+## T11 下層傳輸套件之最低版本(`package.json`)
+
+- **規則**:`engine.io`、`ws` 雖不由 `src` 匯入,仍列為本套件之 `dependencies`,下限為 `engine.io` 6.6.13、`ws` 8.23.4:使用端更新本套件時一併取得此版以上,不受其鎖定檔內之舊版影響.升級請求中途斷線時,服務照常.不得以「沒有匯入」為由移除;socket.io 升版而其所需之版本已高於此下限者,下限隨之提高.
+- **盤點**:`npm ls engine.io ws`(各只有一個版本,且不低於下限);`git grep -n "engine.io\|\"ws\"" package.json`(2 處).
+- **測試**:`test/api-upgradeAbort.test.mjs`(伺服器於 `test/tools/upgradeAbortChild.mjs` 之子行程內起,非服務路徑與服務路徑之升級請求各中途斷線,其後之一般請求照常得到回應;另驗 `package.json` 之下限).
+
 ## 破壞性變更紀錄
 
 - 2026-12-08:協定 2(與先前各版不互通),版本號維持 1.0.94;對照表見 README〈Breaking changes〉.

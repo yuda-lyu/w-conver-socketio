@@ -212,6 +212,7 @@ await wos.stop()
 - 伺服端`error`事件與用戶端`error`事件:只發固定詞彙字串(與他套件以物件為`error`引數者不同,共用監聽者時須分辨);細節經`funLog`(wsemi getDiag,遮罩憑證).
 - `pushAll`先檢查資料可否序列化,0連線時亦reject `'invalid output: must be serializable'`;可序列化而0連線時resolve `{ total: 0, ok: 0, failed: 0 }`.
 - `onTrace`:觀察事件(凍結物件,不含資料值),供測試同步與監看.
+- 用戶端之`opt.ioSettings.extraHeaders`:於Node以輪詢連線時,伺服器若把請求轉址至另一來源,這些標頭會一併送去;憑證請以`opt.getToken`給,不放標頭.
 
 ### 進度回調
 `execute`、`push`、`pushAll`、`pushTo`之`cbProgress`收`{ prog, p, m }`,`prog`為0～100整數,`m`為`'upload'`或`'download'`:
@@ -231,7 +232,7 @@ await wos.stop()
 - 其餘上限(`maxMessageBytes`、`maxPendingPerConn`、`maxPendingBytesPerConn`、`maxPendingBytesTotal`、`window`、`ackTimeoutMs`、`partialTtlMs`)與惡意輸入之處置見`w-conver-core`之README〈資源上限與惡意輸入〉.
 
 ### 值之往返
-序列化為wsemi obj2u8arr(2026-12-08實測):`0`、`false`、`''`、`null`、`{}`、`[]`與`Uint8Array`(直接、為物件屬性值或陣列元素)原樣往返;值為`undefined`之鍵消失;`NaN`、`±Infinity`成`null`;`-0`成`0`;`Date`成ISO字串;`Error`成`'Error: 訊息'`.`BigInt`與循環參照不可序列化:用戶端`execute`、`push`之輸入為`'invalid input: must be serializable'`,伺服端`pushAll`、`pushTo`之資料與`pm.resolve`之值為`'invalid output: must be serializable'`.
+序列化為wsemi obj2u8arr(2026-12-31實測):`0`、`false`、`''`、`null`、`{}`、`[]`與各種型別陣列、`DataView`、`Buffer`、`ArrayBuffer`(直接、為物件屬性值或陣列元素)以原種類往返(`Buffer`於瀏覽器得`Uint8Array`;兩端皆須為1.0.114以上之版本,較舊者只有`Uint8Array`、`Uint16Array`、`ArrayBuffer`如此);值為`undefined`之鍵消失;`NaN`、`±Infinity`成`null`;`-0`成`0`;`Date`成ISO字串;`Error`成`'Error: 訊息'`.`BigInt`與循環參照不可序列化:用戶端`execute`、`push`之輸入為`'invalid input: must be serializable'`,伺服端`pushAll`、`pushTo`之資料與`pm.resolve`之值為`'invalid output: must be serializable'`.
 
 資料一律於呼叫當下即編碼(`pm.resolve`給Promise者於其落定時),其後改動原物件不影響送出之內容.
 
@@ -241,11 +242,19 @@ await wos.stop()
 
 ## Breaking changes
 
+### 晚於1.0.114
+線上格式不變,與先前版本(協定2)互通.
+
+| 項目 | 改前 | 改後 | 使用端該怎麼改 |
+|---|---|---|---|
+| `opt.debug`為`true`而有未宣告之鍵 | 無訊息 | 每個鍵警告一次(只列鍵名) | 改正拼錯之鍵;另有用途之鍵不必移除 |
+
 ### 晚於1.0.113
 線上格式不變,與先前版本(協定2)互通.
 
 | 項目 | 改前 | 改後 | 使用端該怎麼改 |
 |---|---|---|---|
+| 資料內之型別陣列(`Uint8Array`以外)、`DataView`、`Buffer` | 收到者為一般物件(`Buffer`為`{ type: 'Buffer', data: [...] }`),`BigInt64Array`、`BigUint64Array`被拒 | 收到者為原種類(`Buffer`於瀏覽器為`Uint8Array`) | 移除自行轉回之程式;兩端一起更新,較舊之一端不能讀這些型別 |
 | 用戶端`opt.url`、伺服端`opt.port`、`opt.host`給了而無效(含空字串) | 取預設(`http://localhost:8080`、`8080`、`127.0.0.1`);只含空白之`url`、`host`原樣使用 | 建構時同步拋錯`'invalid opt.<鍵>: must be …'` | 要用預設者不給該鍵,或給`undefined`、`null`;值來自環境變數或設定檔而可能為空字串者,先轉為`undefined` |
 | `opt.url`漏寫協定(`'localhost:8080'`)、協定不是`http`、`https`、`ws`、`wss`,或帶`/`以外之路徑 | 照收;帶路徑者連不上 | 同上 | 寫完整之網址;反向代理之子路徑改以`opt.pathPolling`給 |
 | 用戶端之`opt`給了而不是一般物件(陣列、數字、字串等) | 視為未給,全部取預設 | 同步拋`'invalid opt: must be a readable object'`(同伺服端) | 給一般物件,或不給 |

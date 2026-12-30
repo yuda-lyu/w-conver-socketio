@@ -3,7 +3,7 @@ import Evem from 'wsemi/src/evem.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getDiag from 'wsemi/src/getDiag.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
-import { readSessionOpt, createClientSession } from 'w-conver-core/src/WConvercr.mjs'
+import { SESSION_OPT_KEYS, readSessionOpt, createClientSession } from 'w-conver-core/src/WConvercr.mjs'
 import { MAX_VIOLATIONS, attachPacketGuard } from './packetGuard.mjs'
 import { URL_DESC, readUrl } from './readUrl.mjs'
 
@@ -14,6 +14,13 @@ import { URL_DESC, readUrl } from './readUrl.mjs'
 
 //TAG, 警告與診斷之前綴
 let TAG = 'w-conver-socketio client'
+
+
+//KNOWN, 本端宣告之全部鍵(會期共用鍵取自核心, 含已移除之鍵); opt.debug為true時對其餘自有鍵警告
+let KNOWN = [
+    ...SESSION_OPT_KEYS.client,
+    'url', 'pathPolling', 'ioSettings',
+]
 
 
 //IO_KEYS, ioSettings 之白名單(其餘由本套件管理或不支援, 給了忽略並警告)
@@ -34,7 +41,7 @@ let TIMER_MAX = 2147483647
  * @returns {Object} 回傳解析結果
  */
 function parseOpt(opt) {
-    let rd = getOptReader(TAG, opt)
+    let rd = getOptReader(TAG, opt, { known: KNOWN })
 
     //會期共用鍵(含已移除之鍵strSplitLength、token與getToken、tokenType、timeout)
     let po = readSessionOpt(rd, 'client')
@@ -104,7 +111,7 @@ function parseOpt(opt) {
  * @param {String} [opt.pathPolling='/socket.io'] 輸入socket.io之路徑(以/開頭)
  * @param {Function} [opt.getToken=()=>''] 輸入取得token之函數(sync或async)，拋錯或reject時該次呼叫reject'getToken failed'並發error
  * @param {String} [opt.tokenType='Bearer'] 輸入token類型字串，空字串或只含空白者視為未給
- * @param {Object} [opt.ioSettings={}] 輸入socket.io-client設定，只取transports、reconnection、reconnectionAttempts、reconnectionDelay、reconnectionDelayMax、randomizationFactor、timeout、extraHeaders、withCredentials(複製後交出)；auth、parser、path、forceNew、autoConnect由本套件管理，給了忽略；各鍵之值為undefined或null者視為未給；reconnection為false者於傳輸中斷即永久關閉(發error('disconnected')，其後之呼叫reject'disconnected'，須另建用戶端)
+ * @param {Object} [opt.ioSettings={}] 輸入socket.io-client設定，只取transports、reconnection、reconnectionAttempts、reconnectionDelay、reconnectionDelayMax、randomizationFactor、timeout、extraHeaders(於Node以輪詢連線時，伺服器若把請求轉址至另一來源，這些標頭會一併送去，憑證請以opt.getToken給，不放標頭)、withCredentials(複製後交出)；auth、parser、path、forceNew、autoConnect由本套件管理，給了忽略；各鍵之值為undefined或null者視為未給；reconnection為false者於傳輸中斷即永久關閉(發error('disconnected')，其後之呼叫reject'disconnected'，須另建用戶端)
  * @param {Integer} [opt.chunkBytes=524288] 輸入每片位元組數(16384～1048576)，與伺服器取較小者
  * @param {Integer} [opt.maxMessageBytes=104857600] 輸入接收之單一訊息位元組上限
  * @param {Integer} [opt.maxPendingPerConn=16] 輸入接收中訊息數上限
@@ -113,7 +120,7 @@ function parseOpt(opt) {
  * @param {Integer} [opt.ackTimeoutMs=30000] 輸入每片ack逾時毫秒數(≥1000)；連線後此時間內未收到伺服器之hello(如連到1.x伺服器)即發error('protocol version mismatch')並關閉
  * @param {Integer} [opt.partialTtlMs=60000] 輸入未組完訊息之存活毫秒數(≥1000)
  * @param {Integer} [opt.timeout=300000] 輸入execute與push之閒置逾時毫秒數(收到ack或回覆片段即重新計時)，0為不限
- * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，type為'send-chunk'、'ack'、'ack-timeout'、'execute-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'hello-timeout'，不含資料值
+ * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，type為'send-chunk'、'ack'、'ack-timeout'、'execute-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'hello-timeout'、'token-late'(較舊之取權杖於其後才失敗，已不影響現行之會期)，不含資料值
  * @param {Function} [opt.funLog] 輸入診斷輸出函數(label, safe, detail)=>{}(wsemi getDiag)
  * @param {Boolean} [opt.logDetail=false] 輸入console是否輸出遮罩後之細節
  * @param {Boolean} [opt.debug=false] 輸入opt無效時是否警告(不含值)

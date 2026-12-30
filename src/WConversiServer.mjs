@@ -7,7 +7,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getDiag from 'wsemi/src/getDiag.mjs'
 import getTrace from 'wsemi/src/getTrace.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
-import { readSessionOpt, createServerSession } from 'w-conver-core/src/WConvercr.mjs'
+import { SESSION_OPT_KEYS, readSessionOpt, createServerSession } from 'w-conver-core/src/WConvercr.mjs'
 import { MAX_VIOLATIONS, attachPacketGuard } from './packetGuard.mjs'
 
 
@@ -17,6 +17,13 @@ import { MAX_VIOLATIONS, attachPacketGuard } from './packetGuard.mjs'
 
 //TAG, 警告與診斷之前綴
 let TAG = 'w-conver-socketio server'
+
+
+//KNOWN, 本端宣告之全部鍵(會期共用鍵取自核心, 含已移除之鍵); opt.debug為true時對其餘自有鍵警告
+let KNOWN = [
+    ...SESSION_OPT_KEYS.server,
+    'port', 'host', 'serverHapi', 'pathPolling', 'corsOrigins',
+]
 
 
 //KB
@@ -133,7 +140,7 @@ function closeEngine(eng) {
  * @returns {Object} 回傳解析結果
  */
 function parseOpt(opt) {
-    let rd = getOptReader(TAG, opt)
+    let rd = getOptReader(TAG, opt, { known: KNOWN })
 
     //會期共用鍵(含已移除之鍵strSplitLength與verifyConn)
     let po = readSessionOpt(rd, 'server')

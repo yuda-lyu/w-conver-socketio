@@ -116,6 +116,35 @@ describe('api-opt', function() {
         ])
     })
 
+    it('debug為true時未宣告之鍵(拼錯、他端專屬): 每鍵警告一次, 只列鍵名不含值', function() {
+        //規格: wsemi getOptReader 之 known(T8); 宣告之鍵＝核心之 SESSION_OPT_KEYS 加本端傳輸專屬之鍵
+        let msgs = []
+        let funLog = (m) => msgs.push(m)
+        parseOptS({ debug: true, funLog, prot: 'SECRET-a', url: 'http://x' })
+        parseOptC({ debug: true, funLog, reconnect: 'SECRET-b', port: 1 })
+        assert.deepStrictEqual(msgs, [
+            '[w-conver-socketio server] invalid opt.prot: unknown option, ignored',
+            '[w-conver-socketio server] invalid opt.url: unknown option, ignored',
+            '[w-conver-socketio client] invalid opt.reconnect: unknown option, ignored',
+            '[w-conver-socketio client] invalid opt.port: unknown option, ignored',
+        ])
+    })
+
+    it('debug為true時全部可用之鍵、值為undefined或null之已移除之鍵皆不被當成未宣告; 未開debug者不警告', function() {
+        let both = ['chunkBytes', 'maxMessageBytes', 'maxPendingPerConn', 'maxPendingBytesPerConn', 'window', 'ackTimeoutMs', 'partialTtlMs', 'onTrace', 'logDetail', 'pathPolling', 'strSplitLength']
+        let keysS = [...both, 'port', 'host', 'serverHapi', 'corsOrigins', 'verifyConn', 'maxPendingBytesTotal', 'maxInflightPerConn']
+        let keysC = [...both, 'url', 'ioSettings', 'getToken', 'tokenType', 'timeout', 'token']
+        let msgs = []
+        let funLog = (m) => msgs.push(m)
+        for (let v of [undefined, null]) {
+            parseOptS({ ...Object.fromEntries(keysS.map((k) => [k, v])), debug: true, funLog })
+            parseOptC({ ...Object.fromEntries(keysC.map((k) => [k, v])), debug: true, funLog })
+        }
+        parseOptS({ prot: 1, funLog })
+        parseOptC({ reconnect: 1, funLog })
+        assert.deepStrictEqual(msgs, [])
+    })
+
     it('ioSettings: 只取白名單鍵並複製; auth、parser、path、forceNew、autoConnect 忽略並警告', function() {
         let msgs = []
         let tr = ['polling']

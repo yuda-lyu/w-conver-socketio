@@ -103,7 +103,7 @@
 
 ## T8 傳輸專屬之 opt 與 socket.io 傳輸語意
 
-- **規則**:`parseOpt` 以**同一個** `getOptReader` 先 `readSessionOpt(rd, side)`(共用鍵與已移除之鍵),再讀傳輸專屬之鍵,每鍵只讀一次:伺服端 `port`、`host`(預設 `127.0.0.1`)、`serverHapi`(單一判定 `isHapiServer`:`listener` 為 `http.Server` 或 `https.Server`、`info` 為物件〔T10 以其為鍵〕,且 `route`、`ext`、`register`、`start`、`stop` 皆為函數;拋錯先於任何副作用)、`pathPolling`、`corsOrigins`;客戶端 `url`、`pathPolling`、`ioSettings`(只取白名單並複製;值為 `undefined`、`null` 者視為未給,略過不警告;計時鍵 0～2147483647 毫秒,否則略過並警告).
+- **規則**:`parseOpt` 以**同一個** `getOptReader` 先 `readSessionOpt(rd, side)`(共用鍵與已移除之鍵),再讀傳輸專屬之鍵,每鍵只讀一次;讀取器之 `known` 為核心之 `SESSION_OPT_KEYS` 加本端傳輸專屬之鍵(模組常數 `KNOWN`;新增傳輸專屬之鍵時一併加入),未宣告之自有鍵於 `debug` 時各警告一次(晚於 1.0.114):伺服端 `port`、`host`(預設 `127.0.0.1`)、`serverHapi`(單一判定 `isHapiServer`:`listener` 為 `http.Server` 或 `https.Server`、`info` 為物件〔T10 以其為鍵〕,且 `route`、`ext`、`register`、`start`、`stop` 皆為函數;拋錯先於任何副作用)、`pathPolling`、`corsOrigins`;客戶端 `url`、`pathPolling`、`ioSettings`(只取白名單並複製;值為 `undefined`、`null` 者視為未給,略過不警告;計時鍵 0～2147483647 毫秒,否則略過並警告).
   - **嚴格鍵**(給了而無效即同步拋 `invalid opt.<鍵>: must be …`,不回顯值,不取預設;`undefined`、`null` 為未給):連線目標與監聽位址 `url`(T12)、`port`(`listenPort`:0～65535)、`host`(非空白字串),以及 `serverHapi`、已移除之鍵.給 `serverHapi` 者仍檢查 `port`、`host`.其餘之鍵無效取預設,不得改為拋錯.
   - 因兩端皆有嚴格鍵,`opt` 給了而非一般物件者兩端皆拋 `invalid opt: must be a readable object`.
   - `serveClient:false`;`maxHttpBufferSize = ceil(chunkBytes/3)×4 + 65536`(涵蓋輪詢之 base64 放大);事件名一律 `wcv:` 前綴,不監聽 socket.io 保留名;`corsOrigins` 只設於 engine.io(未給不設;`['*']` 全部;網域陣列或單一字串只回列出者;`false`、空字串或只含空白之字串、`[]` 停用且不發 error;其他無效值〔含陣列內有只含空白之字串〕停用並發一則 `error`).存取控制只由 `verifyConn` 負責.

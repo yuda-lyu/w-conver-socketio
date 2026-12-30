@@ -23,7 +23,7 @@
 | 建置入口匯出形式單一:Server／Client 只有 `default`(UMD 即建構子) | 完成;建置到暫存夾與實際 `dist/` 皆驗過伺服端與用戶端 UMD 載入並完成一次往返 | T9 | `test/unit-entry.test.mjs` |
 | README(定位、Breaking changes〈自 1.0.101、自 1.x 兩段〉、Upgrade Notes、身分驗證責任、失敗通道、上限與資源、值之往返、傳輸實測)、JSDoc、`srv.mjs`/`scla.mjs`/`web.html` | 完成;readme-lint 通過;示範檔未實跑 | — | — |
 
-測試:22 檔(含既有佔位 `test/all.test.mjs`).最近一次全套:2026-12-30 `npm test`(平行)287 passing、0 pending、0 failing.互通(一次性實測,不入測試):1.0.101、1.0.112、1.0.113 對本版,雙向皆通過(小訊息、多片大訊息、取消或中止、推送、驗證不過).
+測試:22 檔(含既有佔位 `test/all.test.mjs`).最近一次全套:2026-12-31 `npm test`(平行)290 passing、0 pending、0 failing.互通(一次性實測,不入測試):1.0.101、1.0.112、1.0.113 對本版,雙向皆通過(小訊息、多片大訊息、取消或中止、推送、驗證不過).
 
 ### 本輪紀錄(si1785,2026-12-30)
 

@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConversiClient.html">WConversiClient</a><ul class='methods'><li data-type='method'><a href="WConversiClient.html#.close">close</a></li><li data-type='method'><a href="WConversiClient.html#.execute">execute</a></li><li data-type='method'><a href="WConversiClient.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiClient.html#.push">push</a></li></ul></li><li><a href="WConversiServer.html">WConversiServer</a><ul class='methods'><li data-type='method'><a href="WConversiServer.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiServer.html#.pushAll">pushAll</a></li><li data-type='method'><a href="WConversiServer.html#.pushTo">pushTo</a></li><li data-type='method'><a href="WConversiServer.html#.stop">stop</a></li></ul></li></ul><h3>Global</h3><ul><li><a href="global.html#attachPacketGuard">attachPacketGuard</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConversiClient.html">WConversiClient</a><ul class='methods'><li data-type='method'><a href="WConversiClient.html#.close">close</a></li><li data-type='method'><a href="WConversiClient.html#.execute">execute</a></li><li data-type='method'><a href="WConversiClient.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiClient.html#.push">push</a></li></ul></li><li><a href="WConversiServer.html">WConversiServer</a><ul class='methods'><li data-type='method'><a href="WConversiServer.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiServer.html#.pushAll">pushAll</a></li><li data-type='method'><a href="WConversiServer.html#.pushTo">pushTo</a></li><li data-type='method'><a href="WConversiServer.html#.stop">stop</a></li></ul></li></ul><h3>Global</h3><ul><li><a href="global.html#attachPacketGuard">attachPacketGuard</a></li><li><a href="global.html#readUrl">readUrl</a></li></ul>
     
 </nav>
 
@@ -88,7 +88,7 @@ HTTP請求之請求目標不含路徑者回400(自建伺服器與外部serverHap
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line231">line 231</a>
+        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line238">line 238</a>
     </li></ul></dd>
     
 
@@ -294,7 +294,7 @@ wo.ready.then((ok) => {
                 </td>
             
 
-            <td class="description last"><p>輸入自建伺服器之埠(0～65535整數或數字字串, 0為系統配發)，預設8080</p></td>
+            <td class="description last"><p>輸入自建伺服器之埠(0～65535整數或數字字串, 0為系統配發)，預設8080；給了而無效(含空字串)時同步拋錯</p></td>
         </tr>
 
     
@@ -334,7 +334,7 @@ wo.ready.then((ok) => {
                 </td>
             
 
-            <td class="description last"><p>輸入自建伺服器之綁定位址，預設'127.0.0.1'(只接受本機連線)，需對外服務者明給'0.0.0.0'</p></td>
+            <td class="description last"><p>輸入自建伺服器之綁定位址，預設'127.0.0.1'(只接受本機連線)，需對外服務者明給'0.0.0.0'；給了而非字串、空字串或只含空白時同步拋錯</p></td>
         </tr>
 
     
@@ -374,7 +374,7 @@ wo.ready.then((ok) => {
                 </td>
             
 
-            <td class="description last"><p>輸入外部Hapi伺服器，給予時只於其listener掛載socket.io並註冊一個onRequest擴充(只對請求目標不含路徑者回400，其餘請求一律放行；同一伺服器只註冊一次，stop後仍保留)，不啟動、不停止外部伺服器，port、host不作用；給了而非Hapi伺服器(listener須為http.Server或https.Server，且具route、ext、register、start、stop)或已被其他實例掛載時同步拋錯</p></td>
+            <td class="description last"><p>輸入外部Hapi伺服器，給予時只於其listener掛載socket.io並註冊一個onRequest擴充(只對請求目標不含路徑者回400，其餘請求一律放行；同一伺服器只註冊一次，stop後仍保留)，不啟動、不停止外部伺服器，port、host不作用；給了而非Hapi伺服器(listener須為http.Server或https.Server，info須為物件，且具route、ext、register、start、stop)或已被其他實例掛載時同步拋錯</p></td>
         </tr>
 
     
@@ -458,7 +458,7 @@ wo.ready.then((ok) => {
                 </td>
             
 
-            <td class="description last"><p>輸入engine.io(握手與輪詢)之允許跨域網域，['*']為全部，網域陣列或單一字串為只允許列出者，false為停用；未給時不設(不回應CORS標頭)；給了而無效時停用並發一則error。給予serverHapi時同樣作用於本套件之engine.io。存取控制只由verifyConn負責(WebSocket不受CORS約束)</p></td>
+            <td class="description last"><p>輸入engine.io(握手與輪詢)之允許跨域網域，['*']為全部，網域陣列或單一字串為只允許列出者，false、空字串或只含空白之字串為停用；未給時不設(不回應CORS標頭)；給了而無效(含陣列內有只含空白之字串)時停用並發一則error。給予serverHapi時同樣作用於本套件之engine.io。存取控制只由verifyConn負責(WebSocket不受CORS約束)</p></td>
         </tr>
 
     
@@ -812,7 +812,7 @@ wo.ready.then((ok) => {
                 </td>
             
 
-            <td class="description last"><p>輸入每片ack逾時毫秒數(≥1000)，預設30000</p></td>
+            <td class="description last"><p>輸入每片ack逾時毫秒數(≥1000)，亦為握手時verifyConn落定之期限，預設30000；握手逾此期限即發error('protocol error')並中斷該連線(對端會重新連線)，其後才落定之結果不採用。握手另受socket.io之45秒上限：大於45000者於握手以45秒為準，到時只中斷連線而不發error</p></td>
         </tr>
 
     
@@ -1099,7 +1099,7 @@ wo.ready.then((ok) => {
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line450">line 450</a>
+        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line522">line 522</a>
     </li></ul></dd>
     
 
@@ -1172,14 +1172,14 @@ wo.ready.then((ok) => {
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>解析伺服器之opt(供WConversiServer與測試使用; 不改寫opt)</p>
 <p>同一個讀取器先交w-conver-core之readSessionOpt(會期共用鍵), 再讀傳輸專屬之鍵(serverHapi、port、host、pathPolling、corsOrigins), 每鍵只讀一次.
-同步throw只限: 已移除之鍵(strSplitLength)給了值; opt非一般物件(陣列、數字等, 讀嚴格鍵serverHapi時); serverHapi給了而非Hapi伺服器或已被其他實例掛載.
+同步throw只限(訊息不含值): 已移除之鍵(strSplitLength)給了值; opt非一般物件(陣列、數字等, 讀嚴格鍵serverHapi時); serverHapi給了而非Hapi伺服器或已被其他實例掛載; port、host給了而無效(監聽之位址不得改為預設; 給了serverHapi者仍檢查, 只是不使用). undefined與null為未給, 讀取拋錯者視為給了而無效.
 其餘鍵給了而無效時取預設(opt.debug為true時警告, 不含值); verifyConn給了而非函數、corsOrigins給了而無效者另列於errs(建構後以error事件通知).</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line128">line 128</a>
+        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line135">line 135</a>
     </li></ul></dd>
     
 
@@ -1343,13 +1343,13 @@ wo.ready.then((ok) => {
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>對當下已通過握手之全部連線各送一次(資料只序列化一次)</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>對當下已通過握手之全部連線各送一次(資料於呼叫當下序列化且只序列化一次, 其後改動data不影響送出之內容)</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line412">line 412</a>
+        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line484">line 484</a>
     </li></ul></dd>
     
 
@@ -1545,13 +1545,13 @@ wo.ready.then((ok) => {
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>對單一連線送出</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>對單一連線送出(資料於呼叫當下序列化, 其後改動data不影響送出之內容)</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line428">line 428</a>
+        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line500">line 500</a>
     </li></ul></dd>
     
 
@@ -1716,7 +1716,7 @@ wo.ready.then((ok) => {
 
             
 
-            <td class="description last"><p>輸入進度回調({ prog, p, m })</p></td>
+            <td class="description last"><p>輸入進度回調({ prog, p, m })，prog為0～100整數(依ack計)、p為已確認之位元組數、m為'upload'</p></td>
         </tr>
 
     
@@ -1785,7 +1785,7 @@ wo.ready.then((ok) => {
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line478">line 478</a>
+        <a href="WConversiServer.mjs.html">WConversiServer.mjs</a>, <a href="WConversiServer.mjs.html#line550">line 550</a>
     </li></ul></dd>
     
 
@@ -1892,7 +1892,7 @@ wo.ready.then((ok) => {
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 29 2026 10:51:24 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 30 2026 23:28:02 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

@@ -52,8 +52,8 @@ describe('api-cors', function() {
         assert.strictEqual((await handshake(s2.port, 'http://c.example')).acao, undefined)
     })
 
-    it('false、[]、空字串、只含空字串之陣列 → 停用(無標頭、無error; 同w-conver-hapi); null視同未給', async function() {
-        for (let v of [false, [], '', ['', ''], null]) {
+    it('false、[]、空字串、只含空白之字串、只含空字串之陣列 → 停用(無標頭、無error; 同w-conver-hapi); null視同未給', async function() {
+        for (let v of [false, [], '', ' ', '\t\u3000', ['', ''], null]) {
             let s = tk.server(await startServer({ corsOrigins: v }))
             assert.strictEqual((await handshake(s.port, 'http://a.example')).acao, undefined, JSON.stringify(v))
             assert.deepStrictEqual(s.errors, [], JSON.stringify(v))
@@ -61,7 +61,7 @@ describe('api-cors', function() {
     })
 
     it('無效值 → 停用＋error(fail-closed)', async function() {
-        for (let v of [123, ['*', 'http://a.example'], [1], true, {}]) {
+        for (let v of [123, ['*', 'http://a.example'], [1], true, {}, [' '], ['http://a.example', '\t']]) {
             let s = tk.server(await startServer({ corsOrigins: v }))
             assert.strictEqual((await handshake(s.port, 'http://a.example')).acao, undefined, JSON.stringify(v))
             assert.deepStrictEqual(s.errors, [MSG_CORS], JSON.stringify(v))

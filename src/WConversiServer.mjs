@@ -5,6 +5,7 @@ import { Server as SocketIO } from 'socket.io'
 import Evem from 'wsemi/src/evem.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getDiag from 'wsemi/src/getDiag.mjs'
+import getTrace from 'wsemi/src/getTrace.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import { readSessionOpt, createServerSession } from 'w-conver-core/src/WConvercr.mjs'
 import { MAX_VIOLATIONS, attachPacketGuard } from './packetGuard.mjs'
@@ -48,7 +49,7 @@ function extNoPath(request, h) {
 let HAPI_METHODS = ['route', 'ext', 'register', 'start', 'stop']
 
 
-//isHapiServer, listener為http.Server或https.Server且具Hapi伺服器之方法者
+//isHapiServer, listener為http.Server或https.Server、info為物件(guardedServers以其為鍵)且具Hapi伺服器之方法者
 function isHapiServer(v) {
     try {
         return v !== null && typeof v === 'object' &&
@@ -62,6 +63,12 @@ function isHapiServer(v) {
 }
 
 
+//isBlank, 空字串或只含空白之字串
+function isBlank(v) {
+    return typeof v === 'string' && v.trim() === ''
+}
+
+
 //parseCors, corsOrigins → { cors, err }; cors為engine.io之cors設定(undefined代表不設), err為警告訊息
 let MSG_CORS = `invalid corsOrigins: must be an array of origin strings ('*' must be the only element if present), or false to disable; CORS is disabled`
 function parseCors(v, status) {
@@ -71,7 +78,7 @@ function parseCors(v, status) {
     if (status === 'absent' || v === null || v === undefined) {
         return { cors: undefined, err: null } //未給(含null, 同w-conver-hapi): 不設(維持1.x之engine.io實際行為, 原則8)
     }
-    if (v === false || v === '') {
+    if (v === false || isBlank(v)) {
         return { cors: undefined, err: null }
     }
     let arr = null
@@ -92,8 +99,8 @@ function parseCors(v, status) {
     if (arr.length === 0) {
         return { cors: undefined, err: null }
     }
-    if (arr.some((x) => typeof x !== 'string')) {
-        return { cors: undefined, err: MSG_CORS }
+    if (arr.some((x) => typeof x !== 'string' || isBlank(x))) {
+        return { cors: undefined, err: MSG_CORS } //元素只含空白者不是網域(空字串已於上方略過)
     }
     if (arr.indexOf('*') >= 0) {
         if (arr.length !== 1) {
@@ -118,7 +125,7 @@ function closeEngine(eng) {
  * 解析伺服器之opt(供WConversiServer與測試使用; 不改寫opt)
  *
  * 同一個讀取器先交w-conver-core之readSessionOpt(會期共用鍵), 再讀傳輸專屬之鍵(serverHapi、port、host、pathPolling、corsOrigins), 每鍵只讀一次.
- * 同步throw只限: 已移除之鍵(strSplitLength)給了值; opt非一般物件(陣列、數字等, 讀嚴格鍵serverHapi時); serverHapi給了而非Hapi伺服器或已被其他實例掛載.
+ * 同步throw只限(訊息不含值): 已移除之鍵(strSplitLength)給了值; opt非一般物件(陣列、數字等, 讀嚴格鍵serverHapi時); serverHapi給了而非Hapi伺服器或已被其他實例掛載; port、host給了而無效(監聽之位址不得改為預設; 給了serverHapi者仍檢查, 只是不使用). undefined與null為未給, 讀取拋錯者視為給了而無效.
  * 其餘鍵給了而無效時取預設(opt.debug為true時警告, 不含值); verifyConn給了而非函數、corsOrigins給了而無效者另列於errs(建構後以error事件通知).
  *
  * @memberof WConversiServer
@@ -134,9 +141,9 @@ function parseOpt(opt) {
     //serverHapi(嚴格; opt非一般物件時即拋 invalid opt: must be a readable object)
     let serverHapi = rd.strict('serverHapi', null, (v) => isHapiServer(v) && !mountedListeners.has(v.listener), 'a Hapi server not mounted by another WConversiServer')
 
-    //傳輸專屬鍵
-    let port = rd.int('port', 8080, { use: 'safe', min: 0, max: 65535 }, 'an integer from 0 to 65535')
-    let host = rd('host', '127.0.0.1', (v) => typeof v === 'string' && v !== '', 'a non-empty string', `'127.0.0.1'`)
+    //傳輸專屬鍵; port與host為監聽之位址: 給了而無效者不得改聽預設之位址
+    let port = rd.strictInt('port', 8080, { use: 'listenPort' }, 'an integer from 0 to 65535')
+    let host = rd.strict('host', '127.0.0.1', (v) => typeof v === 'string' && !isBlank(v), 'a non-blank string')
     let pathPolling = rd('pathPolling', '/socket.io', (v) => typeof v === 'string' && v.length > 1 && v.charAt(0) === '/', 'a string starting with /', `'/socket.io'`)
 
     //corsOrigins; 其錯誤訊息置於errs之首(核心於建構後之下一個微任務依序以error事件發出)
@@ -174,11 +181,11 @@ function parseOpt(opt) {
  *
  * @class
  * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Integer} [opt.port=8080] 輸入自建伺服器之埠(0～65535整數或數字字串, 0為系統配發)，預設8080
- * @param {String} [opt.host='127.0.0.1'] 輸入自建伺服器之綁定位址，預設'127.0.0.1'(只接受本機連線)，需對外服務者明給'0.0.0.0'
- * @param {Object} [opt.serverHapi=null] 輸入外部Hapi伺服器，給予時只於其listener掛載socket.io並註冊一個onRequest擴充(只對請求目標不含路徑者回400，其餘請求一律放行；同一伺服器只註冊一次，stop後仍保留)，不啟動、不停止外部伺服器，port、host不作用；給了而非Hapi伺服器(listener須為http.Server或https.Server，且具route、ext、register、start、stop)或已被其他實例掛載時同步拋錯
+ * @param {Integer} [opt.port=8080] 輸入自建伺服器之埠(0～65535整數或數字字串, 0為系統配發)，預設8080；給了而無效(含空字串)時同步拋錯
+ * @param {String} [opt.host='127.0.0.1'] 輸入自建伺服器之綁定位址，預設'127.0.0.1'(只接受本機連線)，需對外服務者明給'0.0.0.0'；給了而非字串、空字串或只含空白時同步拋錯
+ * @param {Object} [opt.serverHapi=null] 輸入外部Hapi伺服器，給予時只於其listener掛載socket.io並註冊一個onRequest擴充(只對請求目標不含路徑者回400，其餘請求一律放行；同一伺服器只註冊一次，stop後仍保留)，不啟動、不停止外部伺服器，port、host不作用；給了而非Hapi伺服器(listener須為http.Server或https.Server，info須為物件，且具route、ext、register、start、stop)或已被其他實例掛載時同步拋錯
  * @param {String} [opt.pathPolling='/socket.io'] 輸入socket.io之路徑(以/開頭)，預設'/socket.io'
- * @param {Array|String|Boolean} [opt.corsOrigins] 輸入engine.io(握手與輪詢)之允許跨域網域，['*']為全部，網域陣列或單一字串為只允許列出者，false為停用；未給時不設(不回應CORS標頭)；給了而無效時停用並發一則error。給予serverHapi時同樣作用於本套件之engine.io。存取控制只由verifyConn負責(WebSocket不受CORS約束)
+ * @param {Array|String|Boolean} [opt.corsOrigins] 輸入engine.io(握手與輪詢)之允許跨域網域，['*']為全部，網域陣列或單一字串為只允許列出者，false、空字串或只含空白之字串為停用；未給時不設(不回應CORS標頭)；給了而無效(含陣列內有只含空白之字串)時停用並發一則error。給予serverHapi時同樣作用於本套件之engine.io。存取控制只由verifyConn負責(WebSocket不受CORS約束)
  * @param {Function} [opt.verifyConn] 輸入身分驗證函數(sync或async)，以({ apiType, authorization, query, headers, address })呼叫，apiType為'connect'(握手)、'execute'或'push'(每則請求)，回傳(或resolve)嚴格等於true才放行；未給全部放行；給了而非函數時全部拒絕並發一則error
  * @param {Integer} [opt.chunkBytes=524288] 輸入每片位元組數(16384～1048576)，預設512KB
  * @param {Integer} [opt.maxMessageBytes=104857600] 輸入單一訊息位元組上限(≥chunkBytes)，預設100MB
@@ -187,7 +194,7 @@ function parseOpt(opt) {
  * @param {Integer} [opt.maxPendingBytesTotal] 輸入全部連線組裝中位元組上限(≥maxPendingBytesPerConn)，預設4×maxMessageBytes
  * @param {Integer} [opt.maxInflightPerConn=64] 輸入每連線請求名額(1～1024)：處理中之execute與回覆外送中者合計，回覆全部片段獲ack才釋放；推送外送達此數時pushAll、pushTo以'server busy'落定，預設64
  * @param {Integer} [opt.window=4] 輸入送出時同時未ack之片數上限(1～16)，預設4
- * @param {Integer} [opt.ackTimeoutMs=30000] 輸入每片ack逾時毫秒數(≥1000)，預設30000
+ * @param {Integer} [opt.ackTimeoutMs=30000] 輸入每片ack逾時毫秒數(≥1000)，亦為握手時verifyConn落定之期限，預設30000；握手逾此期限即發error('protocol error')並中斷該連線(對端會重新連線)，其後才落定之結果不採用。握手另受socket.io之45秒上限：大於45000者於握手以45秒為準，到時只中斷連線而不發error
  * @param {Integer} [opt.partialTtlMs=60000] 輸入未組完訊息之存活毫秒數(≥1000)，預設60000
  * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，e為凍結之{ type, ... }，type為'send-chunk'、'ack'、'ack-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'reply-dropped'、'verify-late'、'hello-timeout'、'stop'，不含資料值
  * @param {Function} [opt.funLog] 輸入診斷輸出函數(label, safe, detail)=>{}(wsemi getDiag)，給予時診斷只交給它
@@ -238,6 +245,9 @@ function WConversiServer(opt) {
 
     //diag, 與核心共用(轉接層自身之診斷與核心之診斷走同一個輸出)
     let diag = getDiag({ logDetail: po.logDetail, funLog: po.funLog }, { safeKeys: ['apiType', 'code', 'count'] })
+
+    //trace, 轉接層自有之觀察通知(與核心同一個onTrace出口; 未給onTrace者為null)
+    let trace = getTrace({ onTrace: po.onTrace })
 
     //ss, 會期層(協定、握手、派發、推送、違規處置、監聽者隔離); po.errs由核心於下一個微任務發出
     let ss = createServerSession({ po, wo, diag })
@@ -296,26 +306,88 @@ function WConversiServer(opt) {
     //links, engine.io連線 → { h, force }: h為核心之處理器(供封包守門計入核心之違規計數), force為true時核心之close改以立即關閉傳輸(discard)執行
     let links = new WeakMap()
 
+    //shakeTimers, 握手驗證中(verifyConn未落定)者之期限計時器; stop()時全部清除
+    let shakeTimers = new Set()
+
+    //shaking, 握手驗證中之engine.io連線
+    let shaking = new WeakSet()
+
     //handshake: 核心之checkConn為verifyConn之唯一出口(嚴格true才放行)
     io.use((socket, next) => {
-        //refuse, 拒絕握手; 停止中者先中斷傳輸而不送permission denied(客戶端收到會永久關閉, 而伺服器重啟後應可重新連上): 傳輸已關者socket.io只清理該socket
+        let eng = socket.conn
+        let timer = null
+        let late = false //已逾握手期限: 其後才落定之驗證結果一律丟棄
+        let done = false
+
+        //onClose, 驗證期間傳輸已結束(含逾時): 不待verifyConn落定即收尾
+        let onClose = () => {
+            settle(new Error('disconnected'))
+        }
+
+        //settle, 落定本次握手(恰一次), 未給err為放行; 傳輸已關者socket.io只清理該socket, 故一律須呼叫next
+        let settle = (err) => {
+            if (done) {
+                return
+            }
+            done = true
+            clearTimeout(timer)
+            shakeTimers.delete(timer)
+            shaking.delete(eng)
+            eng.off('close', onClose)
+            next(err)
+        }
+
+        //refuse, 拒絕握手; 停止中者先中斷傳輸而不送permission denied(客戶端收到會永久關閉, 而伺服器重啟後應可重新連上)
         let refuse = () => {
             if (stopping) {
-                closeEngine(socket.conn)
+                closeEngine(eng)
             }
-            next(new Error('permission denied'))
+            settle(new Error('permission denied'))
         }
         if (stopping) {
             refuse() //stop()已呼叫而核心之stopSessions尚未執行(微任務之間): 握手一律拒
             return
         }
+        if (eng.readyState !== 'open') {
+            onClose() //輪到本次握手前傳輸已結束(其close事件不再發出)
+            return
+        }
+        if (shaking.has(eng)) {
+            //驗證未落定時同一傳輸又送握手(本套件之客戶端每個傳輸只送一次): 不再驗證, 中斷傳輸, 前一次由其close監聽收尾
+            closeEngine(eng)
+            onClose()
+            emitError('protocol error')
+            return
+        }
+        shaking.add(eng)
+
+        //握手期限(ackTimeoutMs): 以已驗證模式attach者核心不起握手計時, 故verifyConn之期限由此處負責, 處置同核心之未驗證模式(觀察通知、error、異常中斷使對端重連)
+        timer = setTimeout(() => {
+            late = true
+            if (trace) {
+                trace('hello-timeout', {})
+            }
+            if (!stopping) { //trace內同步停止者不另通報
+                emitError('protocol error')
+            }
+            closeEngine(eng) //由下列之close監聽收尾
+        }, po.ackTimeoutMs)
+        shakeTimers.add(timer)
+        eng.once('close', onClose)
+
         let hs = socket.handshake || {}
         let auth = hs.auth || {}
         let authorization = typeof auth.authorization === 'string' ? auth.authorization : ''
         ss.checkConn({ apiType: 'connect', authorization, query: hs.query, headers: hs.headers, address: hs.address })
             .then((ok) => {
+                if (late) {
+                    if (trace) {
+                        trace('verify-late', {})
+                    }
+                    return
+                }
                 if (ok) {
-                    next()
+                    settle()
                 }
                 else {
                     refuse()
@@ -410,7 +482,7 @@ function WConversiServer(opt) {
     })
 
     /**
-     * 對當下已通過握手之全部連線各送一次(資料只序列化一次)
+     * 對當下已通過握手之全部連線各送一次(資料於呼叫當下序列化且只序列化一次, 其後改動data不影響送出之內容)
      *
      * @memberof WConversiServer
      * @function pushAll
@@ -426,13 +498,13 @@ function WConversiServer(opt) {
     }
 
     /**
-     * 對單一連線送出
+     * 對單一連線送出(資料於呼叫當下序列化, 其後改動data不影響送出之內容)
      *
      * @memberof WConversiServer
      * @function pushTo
      * @param {String} clientId 輸入連線id(connChange、execute之ctx.clientId)
      * @param {*} data 輸入資料
-     * @param {Function} [cbProgress] 輸入進度回調({ prog, p, m })
+     * @param {Function} [cbProgress] 輸入進度回調({ prog, p, m })，prog為0～100整數(依ack計)、p為已確認之位元組數、m為'upload'
      * @returns {Promise} 回傳Promise，全部片段ack即resolve；連線不存在或途中斷線reject'disconnected'、外送達maxInflightPerConn reject'server busy'、ack逾時reject'timeout'
      */
     wo.pushTo = function(clientId, data, cbProgress) {
@@ -487,6 +559,10 @@ function WConversiServer(opt) {
             return stopPm
         }
         stopping = true
+        for (let t of shakeTimers) {
+            clearTimeout(t) //握手驗證中者改由本函數之拆除收尾, 停止期間不再發逾時之通知
+        }
+        shakeTimers.clear()
         //本體延至微任務執行, 使stopPm先於任何觀察通知(含核心stopSessions之stop trace)賦值: 其中再呼叫stop()得同一Promise
         stopPm = Promise.resolve().then(async () => {
             ss.stopSessions()

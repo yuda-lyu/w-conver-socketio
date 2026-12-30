@@ -31,22 +31,41 @@ describe('api-lifecycle', function() {
     beforeEach(() => tk.begin())
     afterEach(() => tk.end())
 
-    it('parseOpt port: 未給 → 8080; 數字字串轉數值; 0 為系統配發; 無效值取預設', function() {
-        assert.strictEqual(parseOpt({}).port, 8080)
-        assert.strictEqual(parseOpt(undefined).port, 8080)
+    it('parseOpt port: 未給(含null) → 8080; 數字字串轉數值; 0 為系統配發; 給了而無效 → 同步拋錯, 不改聽預設之埠', function() {
+        for (let o of [undefined, {}, { port: undefined }, { port: null }]) {
+            assert.strictEqual(parseOpt(o).port, 8080)
+        }
         assert.strictEqual(parseOpt({ port: '52135' }).port, 52135)
         assert.strictEqual(parseOpt({ port: 0 }).port, 0)
-        for (let v of ['abc', -1, 1.5, 65536, Infinity, '', null, true]) {
-            assert.strictEqual(parseOpt({ port: v }).port, 8080, String(v))
+        assert.strictEqual(parseOpt({ port: 65535 }).port, 65535)
+        for (let v of ['abc', -1, 1.5, 65536, Infinity, NaN, '', ' ', true, false, {}, []]) {
+            assert.throws(() => parseOpt({ port: v }), { message: 'invalid opt.port: must be an integer from 0 to 65535' }, String(v))
         }
     })
 
-    it('parseOpt host: 預設127.0.0.1; 非空字串原樣; 無效取預設', function() {
-        assert.strictEqual(parseOpt({}).host, '127.0.0.1')
-        assert.strictEqual(parseOpt({ host: '0.0.0.0' }).host, '0.0.0.0')
-        for (let v of ['', 123, {}, false]) {
-            assert.strictEqual(parseOpt({ host: v }).host, '127.0.0.1')
+    it('parseOpt host: 未給(含null) → 127.0.0.1; 非空白字串原樣; 給了而無效 → 同步拋錯, 不改聽預設之位址', function() {
+        for (let o of [undefined, {}, { host: undefined }, { host: null }]) {
+            assert.strictEqual(parseOpt(o).host, '127.0.0.1')
         }
+        assert.strictEqual(parseOpt({ host: '0.0.0.0' }).host, '0.0.0.0')
+        assert.strictEqual(parseOpt({ host: 'localhost' }).host, 'localhost')
+        for (let v of ['', ' ', '\t', 123, {}, false]) {
+            assert.throws(() => parseOpt({ host: v }), { message: 'invalid opt.host: must be a non-blank string' })
+        }
+    })
+
+    it('port、host給了而無效 → 建構即拋錯而不監聽; 給serverHapi者仍檢查', async function() {
+        let ext = Hapi.server({ port: 0, host: '127.0.0.1' })
+        let n = ext.listener.listenerCount('upgrade')
+        for (let o of [{ port: 'abc' }, { host: '' }]) {
+            let k = Object.keys(o)[0]
+            assert.throws(() => new WConversiServer(o), (err) => err.message.startsWith(`invalid opt.${k}: must be `))
+            assert.throws(() => new WConversiServer({ serverHapi: ext, ...o }), (err) => err.message.startsWith(`invalid opt.${k}: must be `))
+        }
+        assert.strictEqual(ext.listener.listenerCount('upgrade'), n) //未掛載
+        let s = tk.server({ wo: new WConversiServer({ serverHapi: ext }) }) //對照: 同一個外部伺服器仍可掛載, 且掛載會改變該計數
+        assert.strictEqual(await s.wo.ready, true)
+        assert.strictEqual(ext.listener.listenerCount('upgrade'), n + 1)
     })
 
     it('自建伺服器: ready resolve true, 綁定127.0.0.1, 交給Hapi之埠為解析值(修 高4)', async function() {
@@ -231,7 +250,7 @@ describe('api-lifecycle', function() {
 
         let METHODS = ['route', 'ext', 'register', 'start', 'stop']
         let full = (listener) => {
-            let o = { listener }
+            let o = { listener, info: {} }
             for (let m of METHODS) {
                 o[m] = () => {}
             }
@@ -246,7 +265,8 @@ describe('api-lifecycle', function() {
         for (let [name, make] of [
             ['只有listener(http.Server)與route', () => ({ listener: http.createServer(), route: () => {} })],
             ['方法齊全而listener為net.Server', () => full(new net.Server())],
-            ...METHODS.map((m) => [`listener為http.Server而缺${m}`, () => without(m)]),
+            ...[...METHODS, 'info'].map((m) => [`listener為http.Server而缺${m}`, () => without(m)]),
+            ['listener為http.Server而info為null', () => Object.assign(full(http.createServer()), { info: null })],
             ['listener為http.Server而讀取route即拋錯', () => Object.defineProperty(full(http.createServer()), 'route', {
                 get: () => {
                     throw new Error('boom')
@@ -313,6 +333,16 @@ describe('api-lifecycle', function() {
         assert.throws(() => parseOptC({ token: '' }), { message: 'invalid opt.token: removed, use opt.getToken' })
         //null、undefined 通過
         assert.strictEqual(parseOptC({ token: null, strSplitLength: undefined }).url, 'http://localhost:8080')
+        //讀取拋錯者視為給了, 同樣拋錯(訊息不含原錯誤之文字)
+        let bad = (key) => Object.defineProperty({}, key, {
+            enumerable: true,
+            get: () => {
+                throw new Error('SECRET')
+            },
+        })
+        assert.throws(() => new WConversiServer(bad('strSplitLength')), { message: 'invalid opt.strSplitLength: removed, use opt.chunkBytes' })
+        assert.throws(() => new WConversiClient(bad('strSplitLength')), { message: 'invalid opt.strSplitLength: removed, use opt.chunkBytes' })
+        assert.throws(() => new WConversiClient(bad('token')), { message: 'invalid opt.token: removed, use opt.getToken' })
     })
 
     it('client close: 恆resolve、在途reject disconnected、其後呼叫reject disconnected', async function() {

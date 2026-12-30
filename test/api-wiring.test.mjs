@@ -866,6 +866,76 @@ describe('api-wiring', function() {
 
     })
 
+    describe('核心之輸入與終態約定經轉接層仍成立(T4、T5、T7)', function() {
+
+        it('資料於呼叫當下即編碼: 呼叫後改動原物件, 對端收到者仍為呼叫當下之內容(execute、push、pushTo、pushAll、pm.resolve)', async function() {
+            let s = tk.server(await startServer())
+            let got = {}
+            s.wo.on('execute', (f, input, pm) => {
+                got.execute = input
+                let out = { v: [1], b: new Uint8Array(4).fill(1) }
+                pm.resolve(out)
+                out.v[0] = 2
+                out.b.fill(2)
+            })
+            s.wo.on('clientPush', (data) => {
+                got.push = data
+            })
+            let c = tk.client(await openClient(s.url))
+            let served = []
+            c.wo.on('serverPush', (data) => served.push(data))
+            let send = async (fn) => {
+                let v = { v: [1], b: new Uint8Array(4).fill(1) }
+                let p = fn(v)
+                v.v[0] = 2
+                v.b.fill(2)
+                v.added = true
+                return await p
+            }
+            got.resolve = await send((v) => c.wo.execute('f', v))
+            await send((v) => c.wo.push(v))
+            await send((v) => s.wo.pushTo(s.conn.ids[0], v))
+            await send((v) => s.wo.pushAll(v))
+            let plain = (v) => ({ ...v, b: [...v.b] })
+            let expect = { v: [1], b: [1, 1, 1, 1] }
+            assert.deepStrictEqual(Object.fromEntries(Object.entries(got).map(([k, v]) => [k, plain(v)])), { execute: expect, resolve: expect, push: expect })
+            assert.deepStrictEqual(served.map(plain), [expect, expect])
+        })
+
+        it('verifyConn之query、headers每次為各自之副本: 於某次改動不影響同一連線之其後各次', async function() {
+            let seen = []
+            let s = tk.server(await startServer({
+                verifyConn: ({ apiType, query, headers }) => {
+                    seen.push([apiType, 'x-added' in headers, 'x-added' in query])
+                    headers['x-added'] = '1'
+                    query['x-added'] = '1'
+                    return true
+                },
+            }))
+            s.wo.on('execute', (f, i, pm) => pm.resolve(f))
+            let c = tk.client(await openClient(s.url))
+            await c.wo.execute('f')
+            await c.wo.execute('f')
+            assert.deepStrictEqual(seen, [['connect', false, false], ['execute', false, false], ['execute', false, false]])
+        })
+
+        it('握手前getToken失敗: 於error監聽者內同步close()者, 其後之呼叫仍為getToken failed', async function() {
+            let s = tk.server(await startServer())
+            let c = tk.client(newClient(s.url, {
+                getToken: () => {
+                    throw new Error('x')
+                },
+            }))
+            c.wo.on('error', () => {
+                c.wo.close()
+            })
+            await waitEvent(c.wo, 'error')
+            assert.deepStrictEqual(await settle(c.wo.execute('f')), { ok: false, e: 'getToken failed' })
+            assert.deepStrictEqual(c.errors, ['getToken failed'])
+        })
+
+    })
+
     describe('事件介面(T5): 實例為Evem, on可帶context、once只觸發一次、壞監聽者不影響其餘', function() {
 
         it('伺服端與客戶端之on(event, fn, context)之this為context; once只觸發一次; 一個監聽者拋錯不使行程結束且其餘監聽者照常', async function() {

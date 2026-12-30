@@ -28,14 +28,15 @@ describe('api-opt', function() {
         assert.strictEqual(s.ok, true)
     })
 
-    it('opt為null → 兩端取預設; 陣列、數字 → client取預設, server同步throw(V4: serverHapi為嚴格鍵)', function() {
-        for (let v of [null, undefined, [], 5, 'x']) {
+    it('opt為null → 兩端取預設; 陣列、數字、字串 → 兩端同步throw(V4: 兩端皆有嚴格鍵)', function() {
+        for (let v of [null, undefined]) {
             let c = parseOptC(v)
             assert.strictEqual(c.url, 'http://localhost:8080')
             assert.strictEqual(c.chunkBytes, 512 * 1024)
+            assert.strictEqual(parseOptS(v).port, 8080)
         }
-        assert.strictEqual(parseOptS(null).port, 8080)
         for (let v of [[], 5, 'x']) {
+            assert.throws(() => parseOptC(v), { message: 'invalid opt: must be a readable object' })
             assert.throws(() => parseOptS(v), { message: 'invalid opt: must be a readable object' })
         }
     })
@@ -53,8 +54,8 @@ describe('api-opt', function() {
     })
 
     it('無效值取預設(K3), 範圍邊界', function() {
-        let s = parseOptS({ chunkBytes: 16 * 1024 - 1, window: 17, ackTimeoutMs: 999, maxPendingPerConn: 0, maxInflightPerConn: 1025, pathPolling: 'x', host: '' })
-        assert.deepStrictEqual([s.chunkBytes, s.window, s.ackTimeoutMs, s.maxPendingPerConn, s.maxInflightPerConn, s.pathPolling, s.host], [512 * 1024, 4, 30000, 16, 64, '/socket.io', '127.0.0.1'])
+        let s = parseOptS({ chunkBytes: 16 * 1024 - 1, window: 17, ackTimeoutMs: 999, maxPendingPerConn: 0, maxInflightPerConn: 1025, pathPolling: 'x' })
+        assert.deepStrictEqual([s.chunkBytes, s.window, s.ackTimeoutMs, s.maxPendingPerConn, s.maxInflightPerConn, s.pathPolling], [512 * 1024, 4, 30000, 16, 64, '/socket.io'])
         let s2 = parseOptS({ chunkBytes: 16 * 1024, window: 16, ackTimeoutMs: 1000, maxPendingPerConn: 256, maxInflightPerConn: 1024 })
         assert.deepStrictEqual([s2.chunkBytes, s2.window, s2.ackTimeoutMs, s2.maxPendingPerConn, s2.maxInflightPerConn], [16 * 1024, 16, 1000, 256, 1024])
         let s3 = parseOptS({ chunkBytes: 1024 * 1024 + 1 })
@@ -64,8 +65,8 @@ describe('api-opt', function() {
         assert.strictEqual(s4.maxMessageBytes, 100 * 1024 * 1024)
         assert.strictEqual(s4.maxPendingBytesPerConn, s4.maxMessageBytes)
         assert.strictEqual(s4.maxPendingBytesTotal, 4 * s4.maxMessageBytes)
-        let c = parseOptC({ url: '', getToken: 'x', tokenType: 1, timeout: -1, window: 0 })
-        assert.deepStrictEqual([c.url, c.tokenType, c.timeout, c.window], ['http://localhost:8080', 'Bearer', 300000, 4])
+        let c = parseOptC({ getToken: 'x', tokenType: 1, timeout: -1, window: 0 })
+        assert.deepStrictEqual([c.tokenType, c.timeout, c.window], ['Bearer', 300000, 4])
         assert.strictEqual(c.getToken(), '')
         assert.strictEqual(parseOptC({ timeout: 0 }).timeout, 0)
     })
@@ -103,16 +104,14 @@ describe('api-opt', function() {
         ])
     })
 
-    it('debug警告全文: 傳輸專屬鍵(url、pathPolling、ioSettings、host)無效 → 訊息結尾之預設描述為各鍵之預設值', function() {
-        //規格: wsemi getOptReader 規則7之警告格式'[tag] invalid opt.<鍵>: must be <desc>, using default <defDesc>'; defDesc為各鍵之預設值(4.4)
+    it('debug警告全文: 傳輸專屬鍵(pathPolling、ioSettings)無效 → 訊息結尾之預設描述為各鍵之預設值', function() {
+        //規格: wsemi getOptReader 規則7之警告格式'[tag] invalid opt.<鍵>: must be <desc>, using default <defDesc>'; defDesc為各鍵之預設值(4.4); 連線目標(url、port、host)不取預設, 見api-target、api-lifecycle
         let msgs = []
-        parseOptC({ url: '', pathPolling: 'x', ioSettings: 'x', debug: true, funLog: (m) => msgs.push(m) })
-        parseOptS({ host: '', pathPolling: 'x', debug: true, funLog: (m) => msgs.push(m) })
+        parseOptC({ pathPolling: 'x', ioSettings: 'x', debug: true, funLog: (m) => msgs.push(m) })
+        parseOptS({ pathPolling: 'x', debug: true, funLog: (m) => msgs.push(m) })
         assert.deepStrictEqual(msgs, [
-            `[w-conver-socketio client] invalid opt.url: must be a non-empty string, using default 'http://localhost:8080'`,
             `[w-conver-socketio client] invalid opt.pathPolling: must be a string starting with /, using default '/socket.io'`,
             '[w-conver-socketio client] invalid opt.ioSettings: must be a plain object, using default {}',
-            `[w-conver-socketio server] invalid opt.host: must be a non-empty string, using default '127.0.0.1'`,
             `[w-conver-socketio server] invalid opt.pathPolling: must be a string starting with /, using default '/socket.io'`,
         ])
     })
@@ -126,6 +125,19 @@ describe('api-opt', function() {
         assert.notStrictEqual(c.ioSettings.transports, tr)
         assert.ok(msgs.some((m) => m.includes('invalid opt.ioSettings')), msgs.join('\n'))
         assert.ok('auth' in ios && ios.transports === tr)
+    })
+
+    it('ioSettings: 白名單內各鍵之值為undefined、null者視為未給, 略過而不警告; 給了而無效之計時鍵照舊略過並警告', function() {
+        let KEYS = ['transports', 'reconnection', 'reconnectionAttempts', 'reconnectionDelay', 'reconnectionDelayMax', 'randomizationFactor', 'timeout', 'extraHeaders', 'withCredentials']
+        let msgs = []
+        let funLog = (m) => msgs.push(m)
+        for (let v of [undefined, null]) {
+            let ioSettings = Object.fromEntries(KEYS.map((k) => [k, v]))
+            assert.deepStrictEqual(parseOptC({ ioSettings, debug: true, funLog }).ioSettings, {})
+        }
+        assert.deepStrictEqual(msgs, [])
+        assert.deepStrictEqual(parseOptC({ ioSettings: { timeout: NaN, reconnection: false }, debug: true, funLog }).ioSettings, { reconnection: false })
+        assert.deepStrictEqual(msgs, ['[w-conver-socketio client] invalid opt.ioSettings: must be timeout as milliseconds from 0 to 2147483647, using default ignored'])
     })
 
     it('ioSettings.auth 不生效: 伺服器收到之authorization來自getToken', async function() {

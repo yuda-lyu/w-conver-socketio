@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConversiClient.html">WConversiClient</a><ul class='methods'><li data-type='method'><a href="WConversiClient.html#.close">close</a></li><li data-type='method'><a href="WConversiClient.html#.execute">execute</a></li><li data-type='method'><a href="WConversiClient.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiClient.html#.push">push</a></li></ul></li><li><a href="WConversiServer.html">WConversiServer</a><ul class='methods'><li data-type='method'><a href="WConversiServer.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiServer.html#.pushAll">pushAll</a></li><li data-type='method'><a href="WConversiServer.html#.pushTo">pushTo</a></li><li data-type='method'><a href="WConversiServer.html#.stop">stop</a></li></ul></li></ul><h3>Global</h3><ul><li><a href="global.html#attachPacketGuard">attachPacketGuard</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WConversiClient.html">WConversiClient</a><ul class='methods'><li data-type='method'><a href="WConversiClient.html#.close">close</a></li><li data-type='method'><a href="WConversiClient.html#.execute">execute</a></li><li data-type='method'><a href="WConversiClient.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiClient.html#.push">push</a></li></ul></li><li><a href="WConversiServer.html">WConversiServer</a><ul class='methods'><li data-type='method'><a href="WConversiServer.html#.parseOpt">parseOpt</a></li><li data-type='method'><a href="WConversiServer.html#.pushAll">pushAll</a></li><li data-type='method'><a href="WConversiServer.html#.pushTo">pushTo</a></li><li data-type='method'><a href="WConversiServer.html#.stop">stop</a></li></ul></li></ul><h3>Global</h3><ul><li><a href="global.html#attachPacketGuard">attachPacketGuard</a></li><li><a href="global.html#readUrl">readUrl</a></li></ul>
     
 </nav>
 
@@ -52,6 +52,7 @@ import getDiag from 'wsemi/src/getDiag.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import { readSessionOpt, createClientSession } from 'w-conver-core/src/WConvercr.mjs'
 import { MAX_VIOLATIONS, attachPacketGuard } from './packetGuard.mjs'
+import { URL_DESC, readUrl } from './readUrl.mjs'
 
 
 //本檔為socket.io轉接層: 只負責傳輸(socket.io-client之建立、握手時取權杖、重連、封包守門、關閉), 協定與會期(封套、分片、握手、呼叫、取消、逾時、資源上限、
@@ -72,7 +73,8 @@ let TIMER_MAX = 2147483647
  * 解析客戶端之opt(供WConversiClient與測試使用; 不改寫opt)
  *
  * 同一個讀取器先交w-conver-core之readSessionOpt(會期共用鍵), 再讀傳輸專屬之鍵(url、pathPolling、ioSettings), 每鍵只讀一次.
- * 同步throw只限: 已移除之鍵(strSplitLength、token)給了值. 其餘鍵給了而無效時取預設(opt.debug為true時警告, 不含值).
+ * 同步throw只限(訊息不含值): 已移除之鍵(strSplitLength、token)給了值; opt給了而非一般物件(陣列、數字等, 讀嚴格鍵url時); url給了而無效(連線目標不得改為預設). undefined與null為未給, 讀取拋錯者視為給了而無效.
+ * 其餘鍵給了而無效時取預設(opt.debug為true時警告, 不含值).
  *
  * @memberof WConversiClient
  * @param {Object} [opt] 輸入設定物件
@@ -84,8 +86,8 @@ function parseOpt(opt) {
     //會期共用鍵(含已移除之鍵strSplitLength、token與getToken、tokenType、timeout)
     let po = readSessionOpt(rd, 'client')
 
-    //傳輸專屬鍵
-    let url = rd('url', 'http://localhost:8080', (v) => typeof v === 'string' &amp;&amp; v !== '', 'a non-empty string', `'http://localhost:8080'`)
+    //傳輸專屬鍵; url為連線目標: 給了而無效者不得改連預設之位址
+    let url = readUrl(rd.strict('url', 'http://localhost:8080', (v) => readUrl(v) !== null, URL_DESC))
     let pathPolling = rd('pathPolling', '/socket.io', (v) => typeof v === 'string' &amp;&amp; v.length > 1 &amp;&amp; v.charAt(0) === '/', 'a string starting with /', `'/socket.io'`)
 
     //ioSettings: 一般物件, 只取白名單鍵並複製
@@ -101,6 +103,9 @@ function parseOpt(opt) {
             if (IO_KEYS.indexOf(k) >= 0) {
                 try {
                     let v = ios[k]
+                    if (v === undefined || v === null) {
+                        continue //未給: 取socket.io-client之預設, 不警告
+                    }
                     //計時類之值須為計時器可表示之毫秒數(超過2147483647之setTimeout會被改為1ms)
                     if (IO_TIMER_KEYS.indexOf(k) >= 0 &amp;&amp; !(typeof v === 'number' &amp;&amp; Number.isFinite(v) &amp;&amp; v >= 0 &amp;&amp; v &lt;= TIMER_MAX)) {
                         rd.warn('ioSettings', `${k} as milliseconds from 0 to ${TIMER_MAX}`, 'ignored')
@@ -142,11 +147,11 @@ function parseOpt(opt) {
  *
  * @class
  * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {String} [opt.url='http://localhost:8080'] 輸入伺服器網址
+ * @param {String} [opt.url='http://localhost:8080'] 輸入伺服器網址，須為〔協定://主機:埠〕之形式，協定為http、https、ws或wss，其後只可接/、查詢參數與#(反向代理之子路徑用opt.pathPolling)；於瀏覽器另收以/或//開頭而以頁面之協定與主機補全者；頭尾空白先去除，帳號與密碼不使用；給了而無效時同步拋錯invalid opt.url: must be an http, https, ws or wss URL without a path，不改連預設網址
  * @param {String} [opt.pathPolling='/socket.io'] 輸入socket.io之路徑(以/開頭)
  * @param {Function} [opt.getToken=()=>''] 輸入取得token之函數(sync或async)，拋錯或reject時該次呼叫reject'getToken failed'並發error
  * @param {String} [opt.tokenType='Bearer'] 輸入token類型字串，空字串或只含空白者視為未給
- * @param {Object} [opt.ioSettings={}] 輸入socket.io-client設定，只取transports、reconnection、reconnectionAttempts、reconnectionDelay、reconnectionDelayMax、randomizationFactor、timeout、extraHeaders、withCredentials(複製後交出)；auth、parser、path、forceNew、autoConnect由本套件管理，給了忽略；reconnection為false者於傳輸中斷即永久關閉(發error('disconnected')，其後之呼叫reject'disconnected'，須另建用戶端)
+ * @param {Object} [opt.ioSettings={}] 輸入socket.io-client設定，只取transports、reconnection、reconnectionAttempts、reconnectionDelay、reconnectionDelayMax、randomizationFactor、timeout、extraHeaders、withCredentials(複製後交出)；auth、parser、path、forceNew、autoConnect由本套件管理，給了忽略；各鍵之值為undefined或null者視為未給；reconnection為false者於傳輸中斷即永久關閉(發error('disconnected')，其後之呼叫reject'disconnected'，須另建用戶端)
  * @param {Integer} [opt.chunkBytes=524288] 輸入每片位元組數(16384～1048576)，與伺服器取較小者
  * @param {Integer} [opt.maxMessageBytes=104857600] 輸入接收之單一訊息位元組上限
  * @param {Integer} [opt.maxPendingPerConn=16] 輸入接收中訊息數上限
@@ -288,11 +293,20 @@ function WConversiClient(opt) {
             auth: (cb) => {
                 //握手之auth: authorization(權杖)與chunkBytes(己方片長上限, 取自核心之cs.hello()): socket.io無獨立之客戶端hello, 伺服端依之以不超過己方上限之片長送出(核心之peerChunkBytes);
                 //1.x伺服器只讀authorization, 多出之chunkBytes被忽略(對舊伺服器無作用)
+                //stale, 取得權杖時該次傳輸已結束(本物件已關閉, 或傳輸中斷而由重連之新傳輸另取一次權杖): 其結果不使用, 否則會於新傳輸多送一次握手, 或以舊之失敗關閉新連線
+                let eng = ioc.io.engine //每次傳輸各為一個物件(輪詢升級為WebSocket者不換)
+                let stale = () => eng.readyState !== 'open'
                 cs.getAuthorization().then(
-                    (authorization) => cb({ authorization, chunkBytes: cs.hello().chunkBytes }),
+                    (authorization) => {
+                        if (!stale()) {
+                            cb({ authorization, chunkBytes: cs.hello().chunkBytes })
+                        }
+                    },
                     () => {
                         //不送握手(不以空authorization握手): error已由核心發出, 永久關閉
-                        finish('getToken failed', false)
+                        if (!stale()) {
+                            finish('getToken failed', false)
+                        }
                     }
                 )
             },
@@ -404,8 +418,8 @@ function WConversiClient(opt) {
      * @memberof WConversiClient
      * @function execute
      * @param {String} func 輸入函數名稱(非空字串)
-     * @param {*} [input] 輸入資料(須可序列化; 值之往返語意見README〈值之往返〉)
-     * @param {Function} [cbProgress] 輸入進度回調({ prog, p, m })，prog為0～100整數、p為已確認之位元組數、m為'upload'或'download'
+     * @param {*} [input] 輸入資料(須可序列化; 值之往返語意見README〈值之往返〉)，於呼叫當下即編碼，返回後改動原物件不影響送出之內容
+     * @param {Function} [cbProgress] 輸入進度回調({ prog, p, m })，prog為0～100整數，m為'upload'或'download'；'upload'之prog依伺服器已確認之位元組數計、p為已確認之位元組數；'download'之prog依已收之片數計、p為已收之位元組數(末片較短時，prog與位元組之比例不同)
      * @param {Object} [ropt] 輸入設定物件
      * @param {AbortSignal} [ropt.signal] 輸入中止訊號
      * @returns {Promise} 回傳Promise，resolve伺服器pm.resolve之值(含0、false、''、null；undefined之往返為undefined、NaN為null)；reject固定詞彙、伺服器pm.reject之值(經遮罩，Error為字串)或signal.reason
@@ -419,8 +433,8 @@ function WConversiClient(opt) {
      *
      * @memberof WConversiClient
      * @function push
-     * @param {*} data 輸入資料
-     * @param {Function} [cbProgress] 輸入進度回調({ prog, p, m })
+     * @param {*} data 輸入資料(須可序列化)，於呼叫當下即編碼，返回後改動原物件不影響送出之內容
+     * @param {Function} [cbProgress] 輸入進度回調({ prog, p, m })，prog依伺服器已確認之位元組數計(0～100整數)、p為已確認之位元組數、m為'upload'
      * @param {Object} [ropt] 輸入設定物件
      * @param {String} [ropt.mode='deliver'] 輸入語意標記'broadcast'或'deliver'(其他值視為'deliver')
      * @param {AbortSignal} [ropt.signal] 輸入中止訊號
@@ -467,7 +481,7 @@ export default WConversiClient
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 29 2026 10:51:24 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 30 2026 23:28:02 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

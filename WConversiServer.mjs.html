@@ -54,6 +54,9 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getDiag from 'wsemi/src/getDiag.mjs'
 import getTrace from 'wsemi/src/getTrace.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
+import pm2resolve from 'wsemi/src/pm2resolve.mjs'
+import pmTimeout from 'wsemi/src/pmTimeout.mjs'
 import { SESSION_OPT_KEYS, readSessionOpt, createServerSession } from 'w-conver-core/src/WConvercr.mjs'
 import { MAX_VIOLATIONS, attachPacketGuard } from './packetGuard.mjs'
 
@@ -247,10 +250,11 @@ function parseOpt(opt) {
  * @param {Integer} [opt.maxPendingBytesPerConn] 輸入每連線組裝中位元組上限(≥maxMessageBytes)，預設maxMessageBytes
  * @param {Integer} [opt.maxPendingBytesTotal] 輸入全部連線組裝中位元組上限(≥maxPendingBytesPerConn)，預設4×maxMessageBytes
  * @param {Integer} [opt.maxInflightPerConn=64] 輸入每連線請求名額(1～1024)：處理中之execute與回覆外送中者合計，回覆全部片段獲ack才釋放；推送外送達此數時pushAll、pushTo以'server busy'落定，預設64
+ * @param {Integer} [opt.maxConns=10000] 輸入同時連線數上限(1～1000000)：自連線建立起算，含尚未通過握手者，連線結束即扣除；同一連線之輪詢請求與升級為WebSocket不重複計；達上限時新連線於建立前即被拒絕(輪詢得403，WebSocket得400)，客戶端依退避自動重試，有名額後即連上；每次拒絕發觀察事件'conn-refused'，每段滿載期間只發一次error('server busy')，預設10000
  * @param {Integer} [opt.window=4] 輸入送出時同時未ack之片數上限(1～16)，預設4
  * @param {Integer} [opt.ackTimeoutMs=30000] 輸入每片ack逾時毫秒數(≥1000)，亦為握手時verifyConn落定之期限，預設30000；握手逾此期限即發error('protocol error')並中斷該連線(對端會重新連線)，其後才落定之結果不採用。握手另受socket.io之45秒上限：大於45000者於握手以45秒為準，到時只中斷連線而不發error
  * @param {Integer} [opt.partialTtlMs=60000] 輸入未組完訊息之存活毫秒數(≥1000)，預設60000
- * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，e為凍結之{ type, ... }，type為'send-chunk'、'ack'、'ack-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'reply-dropped'、'verify-late'、'hello-timeout'、'stop'，不含資料值
+ * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，e為凍結之{ type, ... }，type為'send-chunk'、'ack'、'ack-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'reply-dropped'、'verify-late'、'hello-timeout'、'conn-refused'({ count, max })、'stop'，不含資料值
  * @param {Function} [opt.funLog] 輸入診斷輸出函數(label, safe, detail)=>{}(wsemi getDiag)，給予時診斷只交給它
  * @param {Boolean} [opt.logDetail=false] 輸入console是否輸出遮罩後之細節，預設false
  * @param {Boolean} [opt.debug=false] 輸入opt無效時是否警告(不含值)，預設false
@@ -336,16 +340,34 @@ function WConversiServer(opt) {
         before[k] = srv.rawListeners(k).slice()
     }
 
+    //admitted, 已獲准而engine.io尚未建立其連線之請求: engine.io於獲准後以非同步取得連線id才計入clientsCount, 其間之名額由此計
+    let admitted = new Set()
+
     //io
     let ioOpt = {
         path: po.pathPolling,
         serveClient: false,
         maxHttpBufferSize: Math.ceil(po.chunkBytes / 3) * 4 + 64 * KB, //涵蓋polling之base64放大
+        //allowRequest, 同時連線數上限(maxConns): engine.io只於建立新連線之請求(不帶連線id者)呼叫, 故輪詢之後續請求與升級不計、不拒; 停止中者照舊放行, 由io.use與connection處置
+        allowRequest: (req, answer) => {
+            if (stopping) {
+                answer(null, true)
+                return
+            }
+            if (!ss.admitConn(io.engine.clientsCount + admitted.size)) {
+                answer('server busy', false)
+                return
+            }
+            admitted.add(req)
+            setImmediate(() => admitted.delete(req)) //獲准後未能建立者(協定版本不支援、升級之標頭不合)無共通之事件: 建立者必於此前完成
+            answer(null, true)
+        },
     }
     if (po.cors) {
         ioOpt.cors = po.cors
     }
     let io = new SocketIO(srv, ioOpt)
+    io.engine.on('connection', (eng) => admitted.delete(eng.request)) //已計入clientsCount
     if (!selfBuilt) {
         mountedListeners.add(srv)
     }
@@ -481,7 +503,7 @@ function WConversiServer(opt) {
 
         //conn, 核心所需之傳輸物件
         //客戶端於握手auth告知之片長上限(socket.io無獨立之客戶端hello; 舊客戶端不送者為undefined, 核心視為未告知而用己方值; 值之合法性由核心驗證)
-        let peerChunkBytes = hs.auth !== null &amp;&amp; typeof hs.auth === 'object' ? hs.auth.chunkBytes : undefined
+        let peerChunkBytes = isPlainObj(hs.auth) ? hs.auth.chunkBytes : undefined
 
         let conn = {
             id: socket.id,
@@ -588,13 +610,7 @@ function WConversiServer(opt) {
             return false
         }
         if (typeof po.funLog === 'function') {
-            try {
-                let r = po.funLog('listening', { port: server.info.port, host: po.host })
-                if (r &amp;&amp; typeof r.then === 'function') {
-                    r.then(null, () => {})
-                }
-            }
-            catch (err) {}
+            pm2resolve(po.funLog)('listening', { port: server.info.port, host: po.host }) //同步呼叫而不等待; 拋錯與拒絕皆隔離
         }
         return true
     })
@@ -646,14 +662,7 @@ function WConversiServer(opt) {
                 emitError('stop failed', () => err)
             }
             if (closing.length > 0) {
-                let t = null
-                await Promise.race([
-                    Promise.all(closing),
-                    new Promise((resolve) => {
-                        t = setTimeout(resolve, STOP_DRAIN_MS)
-                    }),
-                ])
-                clearTimeout(t)
+                await pm2resolve(() => pmTimeout(Promise.all(closing), STOP_DRAIN_MS))()
             }
             for (let off of offs) {
                 try {
@@ -722,7 +731,7 @@ export default WConversiServer
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 31 2026 04:24:59 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sat Jan 02 2027 04:57:12 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

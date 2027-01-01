@@ -21,6 +21,16 @@ describe('unit-readUrl', function() {
         }
     })
 
+    it('主機、路徑後之查詢含控制字元或格式字元(不可見)者 → 回傳null: 網址解析會去除其中部分字元, 使連往之主機不是所寫者', function() {
+        for (let cp of [0x00AD, 0x180E, 0x200B, 0x200D, 0x2060, 0xFEFF, 0x1D173, 0x00, 0x09, 0x7F]) {
+            let c = String.fromCodePoint(cp)
+            let name = `U+${cp.toString(16)}`
+            assert.equal(readUrl(`http://a${c}b.c:1`), null, `${name}, 主機`)
+            assert.equal(readUrl(`http://ab.c:1/?x=a${c}b`), null, `${name}, 查詢`)
+        }
+        assert.equal(readUrl('http://ab.c:1/?x=ab'), 'http://ab.c:1/?x=ab') //對照: 不含該等字元者可用
+    })
+
     it('相對網址而沒有頁面(Node.js)者 → 回傳null而不拋錯', function() {
         assert.equal(globalThis.location, undefined) //前提
         for (let v of ['/', '//srv:1', '/?x=1']) {

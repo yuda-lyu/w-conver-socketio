@@ -167,6 +167,10 @@ describe('api-opt', function() {
         assert.deepStrictEqual(msgs, [])
         assert.deepStrictEqual(parseOptC({ ioSettings: { timeout: NaN, reconnection: false }, debug: true, funLog }).ioSettings, { reconnection: false })
         assert.deepStrictEqual(msgs, ['[w-conver-socketio client] invalid opt.ioSettings: must be timeout as milliseconds from 0 to 2147483647, using default ignored'])
+        for (let k of ['timeout', 'reconnectionDelay', 'reconnectionDelayMax']) {
+            assert.deepStrictEqual(parseOptC({ ioSettings: { [k]: 2147483647 } }).ioSettings, { [k]: 2147483647 })
+            assert.deepStrictEqual(parseOptC({ ioSettings: { [k]: 2147483648 } }).ioSettings, {})
+        }
     })
 
     it('ioSettings.auth 不生效: 伺服器收到之authorization來自getToken', async function() {

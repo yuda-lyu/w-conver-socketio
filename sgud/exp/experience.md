@@ -57,6 +57,17 @@
 - **mutcheck 之結果判讀(2026-12-15,抽樣 60/325,killed 43、存活 17)**:轉接層之存活項只有兩類——①真缺口(2 項:傳輸專屬鍵之 debug 警告全文只釘了函數鍵,未釘 `url`/`pathPolling`/`ioSettings`/`host` 之預設描述;`finish(code, false)` 不得重發核心已發之 `error`,原斷言只用 `includes`,改為 `deepStrictEqual` 恰一次);②等價之防禦性程式(15 項:核心入口已明載「已永久關閉者無作用」故第 4 次 `onViolation` 無影響;核心 `onDisconnect` 對 `reason`/`code` 自行正規化;`socket.io-parser` 之 CONNECT 載荷必為物件;`socket.connected`/`ioc.connected` 於核心送出時必為真;`ioc` 初值已為 null 等).等價者以核心契約之條號推演為主,另以 `--custom` 之哨兵(計該分支被選定測試走到之次數)與成對移除補證.
 - **`--bail` 使 mutcheck 變成循序執行**:存活項每項約 190 秒(基準全套 `--no-parallel`),存活多時整輪可逾 80 分鐘;排程時預留,或先以 `--dry` 估變異數再定 `--max`.測試鎖與變異期間不得改 `src/` 與選定測試檔,補案寫在變異結束後,再以 `--rerun <舊輸出夾> --ids <id>` 只重跑存活者.
 
+## 2027-01-02 連不上之通報與連線數上限
+
+- **同一次連線失敗,socket.io-client 可能先後發兩個事件**:engine 尚未開啟即失敗者只有 `connect_error`;engine 已開啟後才出錯者(如握手前斷線)先 `connect_error` 再 `disconnect`.以「engine 是否已開啟」決定去重旗標保留到何時,不能一律於 `connect_error` 後清除.
+- **socket.io 以傳輸開啟為重連成功**:`reconnect_attempt` 之次數與 `reconnectionAttempts` 皆於傳輸開啟後重新起算,故「接受連線而不握手」之對端會使次數永不用盡;本套件之失敗次數改由核心自第一次失敗計至握手通過.
+- **狀態碼之出處依傳輸而異**:輪詢在錯誤之 `description`(數值),WebSocket 在 `description.message` 之文字內.輪詢連線關閉後才送達之請求會得 400,故握手前中斷者之狀態碼可能是 400,測試不釘住該情形之值.
+- **傳輸之錯誤物件不可直接交給診斷**:`context` 掛有整個請求物件(含標頭),遮罩函數只處理文字;故只取訊息文字.
+- **連線數上限用 `allowRequest`,且須自行計「已獲准而未建立」者**:`clientsCount` 於 engine.io 非同步取得連線 id 之後才增加,同時到達之多個請求會都看到舊值而超收.獲准後未能建立之請求沒有共通之事件,以 `setImmediate` 保底釋放;漏掉釋放者,名額會逐次減少而不報錯,須有「獲准後未建立」之案.
+- **停止期間仍收新連線**:`stop()` 之排乾期(至多 2 秒)內傳輸照常建立,測試以停止伺服器造連不上時,失敗次數不固定.排乾只等停止當下已有之連線,最後一條離開後即關閉監聽;測試內後來才連上者須先離開,與既有者同時離開會得 `fetch failed`.
+- **「已獲准而未建立」之窗口,以一條 TCP 一次送出多個請求重現**:各走各的連線之並發請求,兩個請求之間微任務已執行完,engine.io 之計數早已更新,拿掉自行之計數後「同時湧入」之案仍全綠;Node 之 http 解析器於同一次讀取內逐一受理管線化之請求,才看得到該窗口.
+- **`reconnectionAttempts` 為 0 時 socket.io-client 視為無上限**(`0 || Infinity`),測「只重試一次」用 1.
+
 ## 2026-12-30 握手期限、遲到之權杖與嚴格鍵
 
 - **已驗證模式掛入核心者,握手期限歸轉接層**:核心只對未驗證之連線起 `hello-timeout`;在 `io.use` 內驗證後才 `attach(conn, { verified: true })` 者,`verifyConn` 遲不落定時只剩 socket.io 自有之 45 秒期限,且無任何通知.盤查同類時搜 `verified: true`,逐處問「驗證本身由誰計時」.

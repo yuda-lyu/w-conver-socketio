@@ -3,6 +3,9 @@ import Evem from 'wsemi/src/evem.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getDiag from 'wsemi/src/getDiag.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
+import isestr from 'wsemi/src/isestr.mjs'
+import chkValue from 'wsemi/src/chkValue.mjs'
+import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import { SESSION_OPT_KEYS, readSessionOpt, createClientSession } from 'w-conver-core/src/WConvercr.mjs'
 import { MAX_VIOLATIONS, attachPacketGuard } from './packetGuard.mjs'
 import { URL_DESC, readUrl } from './readUrl.mjs'
@@ -27,6 +30,39 @@ let KNOWN = [
 let IO_KEYS = ['transports', 'reconnection', 'reconnectionAttempts', 'reconnectionDelay', 'reconnectionDelayMax', 'randomizationFactor', 'timeout', 'extraHeaders', 'withCredentials']
 let IO_TIMER_KEYS = ['timeout', 'reconnectionDelay', 'reconnectionDelayMax']
 let TIMER_MAX = 2147483647
+
+
+//readKey, 讀取一個鍵; 讀取拋錯或非物件者為undefined
+function readKey(v, k) {
+    try {
+        return v[k]
+    }
+    catch (err) {
+        return undefined
+    }
+}
+
+
+//RE_STATUS, ws套件對升級請求得非101者之錯誤訊息(其狀態碼只在此文字內; 瀏覽器之WebSocket不提供)
+let RE_STATUS = /^Unexpected server response: (\d{3})$/
+
+
+//statusOf, 自傳輸之錯誤取HTTP狀態碼: 輪詢之description即為狀態碼(無回應為0), WebSocket之description為錯誤事件; 取不到者為undefined(範圍由核心檢查)
+function statusOf(err) {
+    let d = readKey(err, 'description')
+    if (typeof d === 'number') {
+        return d
+    }
+    let m = RE_STATUS.exec(getErrorMessage(readKey(d, 'message')))
+    return m === null ? undefined : Number(m[1])
+}
+
+
+//detailOf, 原錯誤之文字(只供診斷之遮罩細節): 傳輸之錯誤物件另掛整個請求物件(含標頭), 故只取各處之訊息而不交出物件
+function detailOf(err) {
+    let list = [err, readKey(readKey(err, 'description'), 'message'), readKey(readKey(err, 'context'), 'statusText')]
+    return list.map((v) => getErrorMessage(v)).filter(isestr).join(': ')
+}
 
 
 /**
@@ -67,7 +103,7 @@ function parseOpt(opt) {
                         continue //未給: 取socket.io-client之預設, 不警告
                     }
                     //計時類之值須為計時器可表示之毫秒數(超過2147483647之setTimeout會被改為1ms)
-                    if (IO_TIMER_KEYS.indexOf(k) >= 0 && !(typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= TIMER_MAX)) {
+                    if (IO_TIMER_KEYS.indexOf(k) >= 0 && !chkValue(v, 'N3', k, { use: 'timer' }).ok) {
                         rd.warn('ioSettings', `${k} as milliseconds from 0 to ${TIMER_MAX}`, 'ignored')
                         continue
                     }
@@ -105,6 +141,8 @@ function parseOpt(opt) {
  * 斷線: 傳輸中斷時已送出任一片之execute、push reject'disconnected'(不於重連後補送), 尚在等候握手(伺服器hello)之呼叫跨重連保留至其自身逾時、signal或永久關閉.
  * 伺服器主動斷線(stop、協定違規)時發error('disconnected by server')、不再自動重連, 在途、排隊與其後之呼叫皆reject'disconnected by server'.
  *
+ * 連不上: 每一次建立連線失敗(伺服器未啟動、逾時、回應非成功之狀態碼、握手完成前中斷)發觀察事件'connect-failed'({ attempt, status }); 每一段連不上之期間只發一次error('can not connect'), 握手通過後才重新計. 其後仍依設定自動重連, 等候中之呼叫不因此落定.
+ *
  * @class
  * @param {Object} [opt={}] 輸入設定物件，預設{}
  * @param {String} [opt.url='http://localhost:8080'] 輸入伺服器網址，須為〔協定://主機:埠〕之形式，協定為http、https、ws或wss，其後只可接/、查詢參數與#(反向代理之子路徑用opt.pathPolling)；於瀏覽器另收以/或//開頭而以頁面之協定與主機補全者；頭尾空白先去除，帳號與密碼不使用；給了而無效時同步拋錯invalid opt.url: must be an http, https, ws or wss URL without a path，不改連預設網址
@@ -120,7 +158,7 @@ function parseOpt(opt) {
  * @param {Integer} [opt.ackTimeoutMs=30000] 輸入每片ack逾時毫秒數(≥1000)；連線後此時間內未收到伺服器之hello(如連到1.x伺服器)即發error('protocol version mismatch')並關閉
  * @param {Integer} [opt.partialTtlMs=60000] 輸入未組完訊息之存活毫秒數(≥1000)
  * @param {Integer} [opt.timeout=300000] 輸入execute與push之閒置逾時毫秒數(收到ack或回覆片段即重新計時)，0為不限
- * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，type為'send-chunk'、'ack'、'ack-timeout'、'execute-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'hello-timeout'、'token-late'(較舊之取權杖於其後才失敗，已不影響現行之會期)，不含資料值
+ * @param {Function} [opt.onTrace] 輸入觀察回調(e)=>{}，type為'send-chunk'、'ack'、'ack-timeout'、'execute-timeout'、'partial-expired'、'protocol-violation'、'over-budget'、'hello-timeout'、'token-late'(較舊之取權杖於其後才失敗，已不影響現行之會期)、'connect-failed'({ attempt, status }：本段連不上期間之第幾次失敗與HTTP狀態碼，取不到狀態碼者無status)，不含資料值
  * @param {Function} [opt.funLog] 輸入診斷輸出函數(label, safe, detail)=>{}(wsemi getDiag)
  * @param {Boolean} [opt.logDetail=false] 輸入console是否輸出遮罩後之細節
  * @param {Boolean} [opt.debug=false] 輸入opt無效時是否警告(不含值)
@@ -177,6 +215,10 @@ function WConversiClient(opt) {
     let ioc = null
     let cur = null //本次傳輸連線之物件(連上至中斷之間; 供封包守門判斷核心是否已有連線)
     let ended = false //轉接層已知會期永久關閉(其後不再重發關閉類之error)
+    let opened = false //本次傳輸之engine已開啟(其後之失敗必另有disconnect)
+    let passed = false //本次傳輸已通過握手
+    let reported = false //本次傳輸之失敗已通報核心(engine開啟後出錯者先後有connect_error與disconnect)
+    let tries = 0 //socket.io本輪重連之第幾次嘗試(首次連線與重連成功後為0)
     let serverClosed = false //伺服器主動斷線(io server disconnect): 終態為'disconnected by server', 通知期間內之close()亦保留之
 
     //stopTransport, 停止傳輸(不再重連); 冪等, 拋錯不外洩
@@ -211,6 +253,26 @@ function WConversiClient(opt) {
         }
         catch (err) {}
         return true
+    }
+
+    //willRetry, 本次建立傳輸失敗後是否還有下一次: 會自動重連且未達次數上限(socket.io於用盡後才發reconnect_failed); 讀不到者視為有
+    function willRetry() {
+        if (!willReconnect()) {
+            return false
+        }
+        try {
+            return !(tries >= ioc.io.reconnectionAttempts())
+        }
+        catch (err) {}
+        return true
+    }
+
+    //connectFail, 本次建立傳輸失敗: 通報核心(期間、次數與只通知一次由核心判定)
+    function connectFail(err) {
+        if (!reported) {
+            reported = true
+            cs.onConnectFail({ status: statusOf(err), retry: willRetry(), getDetail: () => detailOf(err) })
+        }
     }
 
     //finish, 轉接層放棄傳輸: 會期以code永久關閉(在途、排隊與其後之呼叫以code落定)並停止傳輸
@@ -286,6 +348,7 @@ function WConversiClient(opt) {
         //engine封包守門(每次engine開啟時掛上): engine.io-client於發出packet事件後才依packet.type派送message,
         //不合格之封包(與其後之封包)改其型別使之不交給socket.io解碼器; 違規依核心之規則計入同一個計數並結束會期
         ioc.io.on('open', () => {
+            opened = true
             attachPacketGuard(ioc.io.engine, () => {
                 if (cur !== null) {
                     for (let i = 0; i < MAX_VIOLATIONS; i++) {
@@ -304,7 +367,9 @@ function WConversiClient(opt) {
         })
 
         ioc.on('wcv:hello', (h) => {
-            cs.onHello(h)
+            if (cs.onHello(h)) {
+                passed = true
+            }
         })
 
         ioc.on('wcv:c', (meta, payload, ack) => {
@@ -318,7 +383,10 @@ function WConversiClient(opt) {
             cs.onPartialExpired(e.id)
         })
 
-        ioc.on('disconnect', (reason) => {
+        ioc.on('disconnect', (reason, description) => {
+            let ok = passed
+            opened = false
+            passed = false
             //清除本套件已放入sendBuffer之wcv封包(不於重連後補送, 有副作用之RPC會重複執行)
             try {
                 ioc.sendBuffer = ioc.sendBuffer.filter((p) => !(p && Array.isArray(p.data) && typeof p.data[0] === 'string' && p.data[0].indexOf('wcv:') === 0))
@@ -336,31 +404,37 @@ function WConversiClient(opt) {
                 return
             }
             cs.onDisconnect({ reason: 'disconnected', code: 'disconnected' }) //傳輸中斷(暫時): 在途reject disconnected, 排隊者(尚無hello)依核心政策保留至重連後送出(改前reject disconnected; 見README Breaking changes #9與帳本T4)
+            if (!ok) {
+                connectFail(description) //握手完成前中斷: 亦為一次建立傳輸失敗
+            }
+            reported = false
             if (!ended && !willReconnect()) {
                 finish('disconnected', true) //不會重連: 視為終止, 否則排隊者與其後之呼叫會懸置至閒置逾時(timeout為0則永久)
             }
         })
 
         ioc.on('connect_error', (err) => {
-            let m = ''
-            try {
-                m = String(err && err.message)
-            }
-            catch (e) {}
-            if (m === 'permission denied') {
+            if (getErrorMessage(err) === 'permission denied') {
                 //握手被拒: 會期永久關閉(不再重試), 換權杖須另建用戶端
                 ended = true
                 cs.onDenied()
                 stopTransport()
                 return
             }
+            connectFail(err)
+            reported = opened //engine已開啟者其後另有disconnect, 同一次傳輸不重複通報
             //不再自動重試者: 視為終止, 否則等待握手之呼叫會懸置至閒置逾時(timeout為0則永久)
             if (!ended && !willReconnect()) {
                 finish('disconnected', true)
             }
         })
 
+        ioc.io.on('reconnect_attempt', (n) => {
+            tries = n
+        })
+
         ioc.io.on('reconnect', () => {
+            tries = 0
             cs.emit('connReconnect')
         })
 

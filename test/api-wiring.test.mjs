@@ -555,7 +555,7 @@ describe('api-wiring', function() {
             })
             await sleep(500)
             assert.strictEqual(settled, false)
-            assert.deepStrictEqual(c2.errors, [])
+            assert.deepStrictEqual(c2.errors, ['can not connect']) //連不上之期間只通知一次, 排隊之呼叫不落定
             await c2.wo.close()
             assert.deepStrictEqual(await queued, { ok: false, e: 'disconnected' })
             if (gate) {
@@ -588,7 +588,7 @@ describe('api-wiring', function() {
                 let s2 = tk.server(await startServer({ port: s.port }))
                 s2.wo.on('execute', (f, i, pm) => pm.resolve(f))
                 assert.deepStrictEqual(await queued, { ok: true, v: 'q' })
-                assert.deepStrictEqual(c.errors, [])
+                assert.deepStrictEqual(c.errors, ['can not connect']) //握手通過前中斷
             })
         }
 
@@ -791,13 +791,13 @@ describe('api-wiring', function() {
             })
             let c = tk.client(newClient(rs.url, { ioSettings: { transports: ['websocket'], reconnectionAttempts: 2, reconnectionDelay: 50, reconnectionDelayMax: 100 } }))
             await waitEvent(c.wo, 'connOpen')
-            let er = waitEvent(c.wo, 'error')
+            let er = waitEvent(c.wo, 'error', (m) => m === 'disconnected')
             //伺服器消失而非主動斷線(不送namespace之disconnect封包): 先停止監聽再關閉engine, 客戶端見transport close且重連皆失敗
             rs.io.httpServer.close()
             rs.io.engine.close()
             assert.deepStrictEqual(await er, ['disconnected'])
             assert.deepStrictEqual(await settle(c.wo.execute('f', 1)), { ok: false, e: 'disconnected' })
-            assert.deepStrictEqual(c.errors, ['disconnected'])
+            assert.deepStrictEqual(c.errors, ['can not connect', 'disconnected']) //第一次重連失敗, 次數用盡
             inVocab(c.errors)
         })
 

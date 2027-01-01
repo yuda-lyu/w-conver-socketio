@@ -153,6 +153,7 @@ describe('api-lifecycle', function() {
         let s = tk.server(await startServer({ port: String(port) }))
         assert.strictEqual(s.ok, true)
         assert.strictEqual(s.port, port)
+        assert.deepStrictEqual(s.logs.filter((l) => l.label === 'listening').map((l) => l.safe), [{ port, host: '127.0.0.1' }])
         s.wo.on('execute', (f, i, pm) => pm.resolve(i))
         let c = tk.client(await openClient(`http://127.0.0.1:${port}`))
         assert.strictEqual(await c.wo.execute('f', 'p'), 'p')

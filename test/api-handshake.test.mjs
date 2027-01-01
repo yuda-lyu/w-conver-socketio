@@ -130,18 +130,20 @@ describe('api-handshake', function() {
 
     describe('客戶端: 取得權杖時該次傳輸已結束者, 其結果不使用', function() {
 
-        for (let [name, ioSettings] of [['websocket', WS], ['polling', POLLING]]) {
-            it(`close()後權杖才取得(${name}) → 不送握手、不發error、無未處理之拒絕; 其後之呼叫為disconnected`, async function() {
+        for (let [name, ioSettings, how] of [['websocket', WS, 'resolve'], ['polling', POLLING, 'resolve'], ['websocket', WS, 'reject'], ['polling', POLLING, 'reject']]) {
+            it(`close()後權杖才取得或失敗(${name}, ${how}) → 不送握手、不發error、無未處理之拒絕; 其後之呼叫為disconnected`, async function() {
                 let spy = spyClient()
                 let s = tk.server(await startServer())
                 let g = createGates()
-                let c = tk.client(newClient(s.url, { ioSettings, getToken: g.fn }))
+                let tb = createTraceBox()
+                let c = tk.client(newClient(s.url, { ioSettings, getToken: g.fn, onTrace: tb.onTrace }))
                 let t = await g.at(0)
                 await c.wo.close()
-                t.resolve('late')
+                t[how](how === 'resolve' ? 'late' : new Error('x'))
                 await turns()
                 assert.equal(spy.sent, 0)
                 assert.deepEqual(c.errors, [])
+                assert.deepEqual(tb.evs.map((e) => e.type), how === 'reject' ? ['token-late'] : []) //失敗者只有觀察事件
                 await assert.rejects(c.wo.execute('f'), (e) => e === 'disconnected')
                 assert.deepEqual(rejs, [])
 
@@ -187,7 +189,8 @@ describe('api-handshake', function() {
                     assert.equal(spy.sent, 1)
                     assert.deepEqual(auths, ['Bearer new'])
                     assert.equal(s.conn.ids.length, 1)
-                    assert.deepEqual(c.errors.filter((e) => e !== 'getToken failed'), []) //舊的一次失敗仍由核心以error通知
+                    assert.deepEqual(c.errors.filter((e) => e !== 'getToken failed'), ['can not connect']) //握手通過前中斷一次
+                    assert.equal(c.errors.length - 1, how === 'reject' && when === '新傳輸尚未建立' ? 1 : 0) //舊的一次失敗: 已由新傳輸之一次取代者不發error('getToken failed')
                     assert.deepEqual(rejs, [])
                 })
             }
@@ -214,7 +217,7 @@ describe('api-handshake', function() {
                     assert.deepEqual({ ...e }, { type: 'hello-timeout' })
                     assert.equal(await p, 'q')
                     assert.deepEqual(s.errors, ['protocol error'])
-                    assert.deepEqual(c.errors, [])
+                    assert.deepEqual(c.errors, ['can not connect']) //握手通過前中斷一次
                     let ids = [...s.conn.ids]
                     assert.equal(ids.length, 1)
 
@@ -230,7 +233,7 @@ describe('api-handshake', function() {
                     assert.equal(await c.wo.execute('f'), 'f')
                     assert.deepEqual(s.conn.ids, ids)
                     assert.deepEqual(shakeTraces(s.traces.evs), ['hello-timeout', 'verify-late'])
-                    assert.deepEqual(c.errors, [])
+                    assert.deepEqual(c.errors, ['can not connect']) //仍只有上列一次
                 })
             }
         }
@@ -360,7 +363,7 @@ describe('api-handshake', function() {
             v.resolve(true)
             await turns()
             assert.deepEqual([s.errors, shakeTraces(s.traces.evs), s.conn.ids], [[], [], []])
-            assert.deepEqual(c.errors, [])
+            assert.deepEqual(c.errors, ['can not connect']) //握手通過前中斷, 其後連不上: 同一段期間只發一次
         })
 
         it('於hello-timeout之觀察回調內同步stop() → 不另發error', async function() {
